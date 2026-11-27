@@ -1,7 +1,7 @@
 # Populi WA Backend
 
 Backend API + worker untuk platform survei WhatsApp multi-vendor (Qontak + Meta Cloud API).
-Arsitektur lengkap: lihat `../docs/ARCHITECTURE.md`.
+Arsitektur lengkap: dokumentasi internal tim (folder `docs/`, disimpan lokal — tidak ada di repo).
 
 ## Stack
 Fastify + TypeScript · Prisma + PostgreSQL · BullMQ + Redis · @fastify/jwt + argon2 · Zod.
@@ -48,7 +48,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 cloudflared tunnel --url http://localhost:3000
 # atau: ngrok http 3000
 ```
-Pakai URL hasilnya sebagai Callback URL di Meta/Qontak (lihat `../docs/SETUP-META-QONTAK.md`).
+Pakai URL hasilnya sebagai Callback URL di Meta/Qontak — panduannya ada di dokumentasi internal tim (folder `docs/`, disimpan lokal, tidak ada di repo).
 
 ## Catatan integrasi vendor
 - **Qontak**: format body broadcast & webhook diverifikasi terhadap Postman collection Anda

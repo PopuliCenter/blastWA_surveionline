@@ -137,7 +137,7 @@ CREDENTIALS_ENC_KEY=<64 hex>                       # openssl rand -hex 32
 DEFAULT_VENDOR=meta                                # meta | qontak
 META_WEBHOOK_VERIFY_TOKEN=<token bebas, samakan di Meta>
 ```
-Kredensial Meta/Qontak (token, phone number id, app secret, dst.) **tidak perlu** ditaruh di env — bisa diisi & disimpan terenkripsi lewat menu **Akun WhatsApp** di dashboard. Lihat **[docs/SETUP-META-QONTAK.md](docs/SETUP-META-QONTAK.md)**.
+Kredensial Meta/Qontak (token, phone number id, app secret, dst.) **tidak perlu** ditaruh di env — bisa diisi & disimpan terenkripsi lewat menu **Akun WhatsApp** di dashboard. Cara mendapatkan kredensial Meta & Qontak ada di dokumentasi internal tim (folder `docs/`, disimpan lokal — tidak ada di repo).
 
 ---
 
@@ -152,7 +152,13 @@ Skenario: satu VPS sudah menjalankan beberapa app (mis. `populicenter.com`, `sur
 - SSL/TLS mode: **Full** (atau Full strict bila origin punya sertifikat). HTTPS publik ditangani Cloudflare.
 
 ### 2) Jalankan backend + worker + DB (Docker)
-Di server, isi `backend/.env` (JWT_SECRET, CREDENTIALS_ENC_KEY, `FRONTEND_ORIGIN=https://wa.populicenter.com`, `META_WEBHOOK_VERIFY_TOKEN`, dll.), lalu:
+> ⚠️ **Server produksi `wa.populicenter.com` (`/var/www/survei-wa`): JANGAN jalankan perintah di bawah ini.** Deploy di sana selalu memakai
+> ```bash
+> git pull && docker compose -f deploy/docker-compose.prod.yml up -d --build
+> ```
+> `docker-compose.yml` di root adalah stack **pengembangan**. Karena dijalankan dari folder `survei-wa`, nama proyeknya sama dengan stack produksi, sehingga ia **mengganti** kontainer produksi (`wa_backend`, `wa_postgres`, …) dengan versi pengembangan: login 502, dan port 5433/6379/3000 terbuka ke publik. Lihat [`deploy/README.md`](deploy/README.md).
+
+Untuk VPS lain dengan nginx di level host: isi `backend/.env` (JWT_SECRET, CREDENTIALS_ENC_KEY, `FRONTEND_ORIGIN=…`, `META_WEBHOOK_VERIFY_TOKEN`, dll.), lalu:
 ```bash
 docker compose up -d --build         # postgres, redis, backend (:3000), worker
 ```
@@ -196,7 +202,7 @@ sudo nginx -t && sudo systemctl reload nginx
 - Verify Token: samakan dengan `META_WEBHOOK_VERIFY_TOKEN`
 - Subscribe field **`messages`**.
 
-Detail & checklist lengkap: **[docs/DEPLOY.md](docs/DEPLOY.md)**.
+Panduan deploy produksi yang dipakai: **[`deploy/README.md`](deploy/README.md)**.
 
 ---
 
@@ -204,12 +210,10 @@ Detail & checklist lengkap: **[docs/DEPLOY.md](docs/DEPLOY.md)**.
 
 | Dok | Isi |
 |---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Desain sistem & abstraksi vendor |
-| [docs/SETUP-META-QONTAK.md](docs/SETUP-META-QONTAK.md) | Cara mendapatkan kredensial Meta & Qontak |
-| [docs/COMMANDS.md](docs/COMMANDS.md) | Kumpulan perintah setup & menjalankan |
-| [docs/FRONTEND-INTEGRATION.md](docs/FRONTEND-INTEGRATION.md) | Menyambung UI ke API |
-| [docs/DEPLOY.md](docs/DEPLOY.md) | Panduan deploy produksi |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Fase pengerjaan & status |
+| [`deploy/README.md`](deploy/README.md) | Deploy produksi `wa.populicenter.com` (stack terpisah, edge nginx) |
+| [`backend/README.md`](backend/README.md) | Backend: struktur, perintah, webhook |
+
+Dokumentasi lain — arsitektur, setup kredensial Meta & Qontak, panduan iklan, rencana Instagram, roadmap, kebijakan privasi — adalah dokumentasi internal tim (folder `docs/`, disimpan lokal — tidak ada di repo). Minta ke tim bila butuh salinannya.
 
 ---
 
