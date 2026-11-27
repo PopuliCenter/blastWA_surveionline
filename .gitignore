@@ -31,3 +31,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Dokumentasi internal — disimpan lokal saja, tidak di-push ke GitHub
+docs/
