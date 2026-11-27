@@ -14,7 +14,8 @@ type Panggilan = { url: string; method: string; body?: unknown };
 const asli = globalThis.fetch;
 const sa = {} as Parameters<typeof lebarkanKolom>[0];
 
-function tiruGoogle(kolomGrid: number, judulTab: string[]): Panggilan[] {
+// isiKanan: isi sel di kanan judul terakhir (baris 2 dst.) — data tanpa judul milik tim.
+function tiruGoogle(kolomGrid: number, judulTab: string[], isiKanan: unknown[][] = []): Panggilan[] {
   const panggilan: Panggilan[] = [];
   globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
     const u = decodeURIComponent(String(url));
@@ -30,7 +31,8 @@ function tiruGoogle(kolomGrid: number, judulTab: string[]): Panggilan[] {
       });
     if (u.includes("fields=properties.title"))
       return jawab({ properties: { title: "S" }, sheets: [{ properties: { title: "Tab A" } }] });
-    if (u.includes("/values/") && (init?.method ?? "GET") === "GET") return jawab({ values: [judulTab] });
+    if (u.includes("/values/") && (init?.method ?? "GET") === "GET")
+      return jawab({ values: u.includes("!1:1") ? [judulTab] : isiKanan });
     return jawab({});
   }) as never;
   return panggilan;
@@ -99,7 +101,9 @@ describe("ensureTab — kolom sesudah Lama Pengisian", () => {
     expect(p.length).toBe(sebelum);
   });
 
-  it("membaca judul gagal → kolom sesudah Lama Pengisian dilewati, dan tidak disimpan di cache", async () => {
+  it("membaca judul gagal → galat dilempar (BullMQ mencoba lagi), tidak menebak menurut urutan", async () => {
+    // Menebak judul = urutan harapan adalah persis cara jawaban mendarat di bawah judul yang
+    // salah pada tab yang pertanyaannya sudah berubah.
     tiruGoogle(40, AWAL);
     const fetchAsli = globalThis.fetch;
     let gagal = true;
@@ -108,8 +112,30 @@ describe("ensureTab — kolom sesudah Lama Pengisian", () => {
         ? new Response("{}", { status: 500 })
         : fetchAsli(url, init),
     ) as never;
-    expect(await ensureTab(sa, "id", "Tab A", [...AWAL, ...ASAL])).toEqual(AWAL);
+    await expect(ensureTab(sa, "id", "Tab A", [...AWAL, ...ASAL])).rejects.toThrow(/Sheets API 500/);
     gagal = false;
     expect(await ensureTab(sa, "id", "Tab A", [...AWAL, ...ASAL])).toEqual([...AWAL, ...ASAL]);
+  });
+
+  it("data tanpa judul di kanan tab: judul baru diletakkan SESUDAHNYA, tidak di atasnya", async () => {
+    const lama = [...AWAL, ...ASAL]; // 9 kolom: A..I
+    const p = tiruGoogle(40, lama, [
+      ["", ""],
+      ["", "catatan tim"],
+    ]); // isi di kolom K
+    const judul = await ensureTab(sa, "id", "Tab A", [...AWAL, ...LOKASI, ...ASAL]);
+    expect(judul).toEqual([...lama, "", "", ...LOKASI]);
+    const tulis = p.find((x) => x.method === "PUT");
+    expect(tulis?.url).toContain("!L1");
+  });
+
+  it("pertanyaan baru setelah tab terbentuk mendapat judul di ujung kanan, dan cache tidak menahannya", async () => {
+    const lama = [...AWAL, ...ASAL];
+    const p = tiruGoogle(40, lama);
+    expect(await ensureTab(sa, "id", "Tab A", [...AWAL, ...ASAL])).toEqual(lama);
+    // Harapan berubah (jumlah kolom tetap sama: teks pertanyaan diganti) → dibaca ulang.
+    const harap = ["Nomor", "Q1 diubah", ...AWAL.slice(2), ...ASAL];
+    expect(await ensureTab(sa, "id", "Tab A", harap)).toEqual([...lama, "Q1 diubah"]);
+    expect(p.filter((x) => x.method === "PUT")).toHaveLength(1);
   });
 });

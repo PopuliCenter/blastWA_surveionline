@@ -1,5 +1,8 @@
 import { getAccessToken, type ServiceAccount } from "../lib/googleAuth.js";
-import { TRAILING_HEADER } from "../lib/sheetRows.js";
+import { logError } from "../lib/errorLog.js";
+import { judulYangKurang, lebarTerisi } from "../lib/sheetRows.js";
+
+export { lebarTerisi };
 
 // ===== Penulis Google Sheets (REST v4, tanpa dependensi baru) =====
 //
@@ -8,7 +11,6 @@ import { TRAILING_HEADER } from "../lib/sheetRows.js";
 // BullMQ me-retry dan penyebabnya terbaca di log — bukan ditelan diam-diam.
 
 const API = "https://sheets.googleapis.com/v4/spreadsheets";
-const JUDUL_BUNTUT_TERAKHIR = TRAILING_HEADER[TRAILING_HEADER.length - 1]!;
 
 async function call<T>(sa: ServiceAccount, method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<T> {
   const token = await getAccessToken(sa);
@@ -55,21 +57,43 @@ export async function readSpreadsheetMeta(
 type MetaGrid = {
   sheets?: { properties?: { sheetId?: number; title?: string; gridProperties?: { columnCount?: number } } }[];
 };
+// Ukuran grid SEMUA tab dalam satu permintaan: nama, sheetId, dan jumlah kolomnya.
+export async function daftarGrid(
+  sa: ServiceAccount,
+  spreadsheetId: string,
+): Promise<{ tab: string; sheetId: number; kolom: number }[]> {
+  const fields = encodeURIComponent("sheets.properties(sheetId,title,gridProperties.columnCount)");
+  const meta = await call<MetaGrid>(sa, "GET", `/${spreadsheetId}?fields=${fields}`);
+  return (
+    (meta.sheets ?? [])
+      .map((s) => s.properties)
+      // sheetId 0 itu sah (tab pertama) — yang dicek "tidak ada", bukan "falsy".
+      .filter((p): p is NonNullable<typeof p> => !!p?.title && p.sheetId !== undefined)
+      .map((p) => ({ tab: p.title!, sheetId: p.sheetId!, kolom: p.gridProperties?.columnCount ?? 0 }))
+  );
+}
+
+// Ukuran grid satu tab. null bila tabnya tidak ada.
+export async function gridTab(
+  sa: ServiceAccount,
+  spreadsheetId: string,
+  tab: string,
+): Promise<{ sheetId: number; kolom: number } | null> {
+  const g = (await daftarGrid(sa, spreadsheetId)).find((x) => x.tab === tab);
+  return g ? { sheetId: g.sheetId, kolom: g.kolom } : null;
+}
+
 export async function lebarkanKolom(
   sa: ServiceAccount,
   spreadsheetId: string,
   tab: string,
   minKolom: number,
+  grid?: { sheetId: number; kolom: number } | null,
 ): Promise<void> {
-  const fields = encodeURIComponent("sheets.properties(sheetId,title,gridProperties.columnCount)");
-  const meta = await call<MetaGrid>(sa, "GET", `/${spreadsheetId}?fields=${fields}`);
-  const p = meta.sheets?.find((s) => s.properties?.title === tab)?.properties;
-  // sheetId 0 itu sah (tab pertama) — yang dicek "tidak ada", bukan "falsy".
-  if (!p || p.sheetId === undefined) return;
-  const ada = p.gridProperties?.columnCount ?? 0;
-  if (ada >= minKolom) return;
+  const g = grid === undefined ? await gridTab(sa, spreadsheetId, tab) : grid;
+  if (!g || g.kolom >= minKolom) return;
   await call(sa, "POST", `/${spreadsheetId}:batchUpdate`, {
-    requests: [{ appendDimension: { sheetId: p.sheetId, dimension: "COLUMNS", length: minKolom - ada } }],
+    requests: [{ appendDimension: { sheetId: g.sheetId, dimension: "COLUMNS", length: minKolom - g.kolom } }],
   });
 }
 
@@ -79,8 +103,14 @@ export async function lebarkanKolom(
 //
 // Disimpan sebentar saja: skrip lengkapi:sheets bisa menambah judul kolom selagi worker
 // berjalan, dan judul yang basi membuat kolom itu tidak terisi sampai worker dimulai ulang.
-const ensured = new Map<string, { header: string[]; panjangHarapan: number; sampai: number }>();
+//
+// `harapan`: header yang diharapkan yang SUDAH diperiksa terhadap judul ini. Header harapan
+// lain (pertanyaan ditambah atau diubah teksnya, survei mulai meminta lokasi) memaksa judul
+// dibaca ulang dan dilengkapi — tanpa ini kolom pertanyaan baru baru mendapat judulnya
+// setelah cache habis, dan jawaban di antaranya tidak tertulis.
+const ensured = new Map<string, { header: string[]; harapan: Set<string>; sampai: number }>();
 const UMUR_JUDUL_MS = 10 * 60 * 1000;
+const GAGAL_JUDUL_MS = 60 * 1000;
 
 export function invalidateEnsuredTabs(): void {
   ensured.clear();
@@ -95,33 +125,11 @@ export function kolomA1(i: number): string {
   return s;
 }
 
-// Judul kolom yang perlu DITAMBAHKAN di kanan, atau null bila tidak boleh menyentuh apa pun.
-//
-// Hanya menambah, tidak pernah menimpa: kalau header yang ada bukan awalan persis dari
-// header yang diharapkan, berarti tabnya sudah berbeda bentuk (pertanyaan diubah, kolom
-// disusun ulang tim) — dan menulis judul baru di atasnya akan memberi nama salah pada data
-// lama. Kolom tanpa judul jauh lebih tidak berbahaya daripada kolom dengan judul keliru.
-//
-// Kecuali kolom sesudah "Lama Pengisian" (lokasi, asal): nilainya ditaruh menurut JUDUL, bukan
-// urutan (susunBarisSheet), dan judulnya ditulis di ujung kanan yang masih kosong. Jadi aman
-// ditambahkan walau bentuk tabnya berbeda atau urutannya tidak sama dengan yang diharapkan.
-export function judulYangKurang(ada: string[], diharapkan: string[]): { mulai: number; nilai: string[] } | null {
-  if (!ada.length) return null; // tab kosong — biarkan; baris pertama akan mengisinya sendiri
-  const rapi = ada.map((v) => (v ?? "").trim());
-  const iAda = rapi.lastIndexOf(JUDUL_BUNTUT_TERAKHIR);
-  const iHarap = diharapkan.lastIndexOf(JUDUL_BUNTUT_TERAKHIR);
-  if (iAda >= 0 && iHarap >= 0) {
-    const sudahAda = new Set(rapi.slice(iAda + 1));
-    const nilai = diharapkan.slice(iHarap + 1).filter((j) => !sudahAda.has(j));
-    return nilai.length ? { mulai: ada.length, nilai } : null;
-  }
-  if (ada.length >= diharapkan.length) return null;
-  for (let i = 0; i < ada.length; i++) if (rapi[i] !== diharapkan[i]) return null;
-  return { mulai: ada.length, nilai: diharapkan.slice(ada.length) };
-}
+// judulYangKurang tinggal di lib/sheetRows.ts (murni); diekspor ulang untuk pemakai lama.
+export { judulYangKurang };
 
-// Mengembalikan judul kolom tab yang SEBENARNYA, supaya kolom buntut (durasi, asesmen,
-// lama pengisian) bisa ditaruh menurut JUDULNYA — lihat susunBarisSheet di lib/sheetRows.ts.
+// Mengembalikan judul kolom tab yang SEBENARNYA, supaya setiap nilai bisa ditaruh menurut
+// JUDULNYA — lihat petaKolomSheet di lib/sheetRows.ts.
 export async function ensureTab(
   sa: ServiceAccount,
   spreadsheetId: string,
@@ -129,13 +137,17 @@ export async function ensureTab(
   header: string[],
 ): Promise<string[]> {
   const key = `${spreadsheetId}::${tab}`;
+  const tandaHarapan = JSON.stringify(header);
   const tersimpan = ensured.get(key);
-  // Cache dilewati bila header yang diharapkan kini lebih panjang — mis. survei baru mulai
-  // meminta lokasi. Tanpa ini judul kolom lokasi baru ditambahkan setelah cache 10 menit
-  // habis, dan nilai lokasi di antaranya terlewat karena judulnya belum ada.
-  if (tersimpan && tersimpan.sampai > Date.now() && header.length <= tersimpan.panjangHarapan) return tersimpan.header;
+  if (tersimpan && tersimpan.sampai > Date.now() && tersimpan.harapan.has(tandaHarapan)) return tersimpan.header;
   const simpan = (h: string[]): string[] => {
-    ensured.set(key, { header: h, panjangHarapan: header.length, sampai: Date.now() + UMUR_JUDUL_MS });
+    // Judul yang sama dengan yang tersimpan: cukup catat bahwa harapan ini sudah diperiksa.
+    const sama = tersimpan && tersimpan.sampai > Date.now() && JSON.stringify(tersimpan.header) === JSON.stringify(h);
+    ensured.set(key, {
+      header: h,
+      harapan: sama ? new Set([...tersimpan.harapan, tandaHarapan]) : new Set([tandaHarapan]),
+      sampai: sama ? tersimpan.sampai : Date.now() + UMUR_JUDUL_MS,
+    });
     return h;
   };
 
@@ -152,45 +164,55 @@ export async function ensureTab(
     return simpan(header);
   }
 
-  // Tab lama: kolom yang ditambahkan belakangan (asesmen durasi) belum punya judul di
-  // sana. Judulnya ditambahkan di kanan — tanpa itu kolomnya terisi tapi tak bernama, dan
-  // pembaca spreadsheet tidak punya cara menebak isinya.
+  // Judul sebenarnya WAJIB terbaca. Galatnya dilempar supaya BullMQ mencoba lagi: tanpa
+  // judul, satu-satunya pilihan adalah menebak menurut urutan — persis cara baris mendarat
+  // di bawah judul yang salah pada tab yang pertanyaannya sudah berubah.
+  const r = await call<{ values?: string[][] }>(sa, "GET", `/${spreadsheetId}/values/${rangeOf(tab, "1:1")}`);
+  const ada = (r.values?.[0] ?? []).map((v) => String(v ?? ""));
+
+  // Tab lama: kolom yang ditambahkan belakangan (pertanyaan baru, asesmen durasi, lokasi,
+  // asal) belum punya judul di sana. Judulnya ditambahkan di kanan — tanpa itu nilainya
+  // tidak punya tempat.
   //
   // Gagal melengkapi judul TIDAK boleh menggagalkan penulisan barisnya: datanya jauh lebih
   // penting daripada labelnya, dan baris yang hilang tidak bisa dipulihkan.
-  let ada: string[];
-  try {
-    const r = await call<{ values?: string[][] }>(
-      sa,
-      "GET",
-      `/${spreadsheetId}/values/${rangeOf(tab, "1:1")}`,
-    );
-    ada = (r.values?.[0] ?? []).map((v) => String(v ?? ""));
-  } catch {
-    // Judul sebenarnya tak diketahui → anggap sesuai harapan sampai "Lama Pengisian" (perilaku
-    // lama: menurut urutan). Kolom sesudahnya dilewati, karena di tab lama letaknya bisa saja
-    // sudah berisi kolom milik tim. Tidak disimpan di cache: baris berikutnya membaca lagi.
-    const i = header.lastIndexOf(JUDUL_BUNTUT_TERAKHIR);
-    return i < 0 ? header : header.slice(0, i + 1);
-  }
   const kurang = judulYangKurang(ada, header);
   if (!kurang) return simpan(ada);
   try {
-    await lebarkanKolom(sa, spreadsheetId, tab, kurang.mulai + kurang.nilai.length);
-    const sel = `${kolomA1(kurang.mulai)}1`;
-    await call(sa, "PUT", `/${spreadsheetId}/values/${rangeOf(tab, sel)}?valueInputOption=RAW`, {
+    // Kolom di kanan judul terakhir bisa berisi data tanpa judul (diketik tim). Judul baru
+    // diletakkan SESUDAH data itu, bukan di atasnya — memberi data tim judul pertanyaan
+    // jauh lebih berbahaya daripada kolom tanpa judul.
+    const grid = await gridTab(sa, spreadsheetId, tab);
+    let mulai = kurang.mulai;
+    if (grid && grid.kolom > kurang.mulai) {
+      // Dibaca APA ADANYA (rumus tetap rumus): kolom rumus tim yang hasilnya tampak kosong
+      // tetap terhitung berisi.
+      const isi = await readRangeMentah(sa, spreadsheetId, tab, `${kolomA1(kurang.mulai)}2:${kolomA1(grid.kolom - 1)}`);
+      mulai = kurang.mulai + lebarTerisi(isi);
+    }
+    await lebarkanKolom(sa, spreadsheetId, tab, mulai + kurang.nilai.length, grid);
+    await call(sa, "PUT", `/${spreadsheetId}/values/${rangeOf(tab, `${kolomA1(mulai)}1`)}?valueInputOption=RAW`, {
       values: [kurang.nilai],
     });
-    return simpan([...ada.slice(0, kurang.mulai), ...kurang.nilai]);
-  } catch {
-    // Judulnya tetap yang lama: kolom yang belum berjudul dilewati, dicoba lagi saat cache habis.
-    return simpan(ada);
+    return simpan([...ada, ...Array<string>(mulai - ada.length).fill(""), ...kurang.nilai]);
+  } catch (err) {
+    // Judulnya tetap yang lama: nilai yang belum punya kolom dilewati baris ini. Disimpan
+    // SEBENTAR saja — kini yang menunggu judulnya bisa jawaban pertanyaan baru, bukan hanya
+    // kolom tambahan — supaya baris berikutnya segera mencoba lagi tanpa menghabiskan kuota.
+    logError("worker", err, { scope: "ensureTab-lengkapi-judul", tab, judul: kurang.nilai });
+    ensured.set(key, { header: ada, harapan: new Set([tandaHarapan]), sampai: Date.now() + GAGAL_JUDUL_MS });
+    return ada;
   }
 }
 
 // Baca & tulis rentang sembarang. Dipakai skrip pelengkap kolom; alur sinkron normal
 // hanya pernah menambah baris di bawah, jadi keduanya sengaja tidak dipakai di sana.
-export async function readRange(sa: ServiceAccount, spreadsheetId: string, tab: string, a1: string): Promise<string[][]> {
+export async function readRange(
+  sa: ServiceAccount,
+  spreadsheetId: string,
+  tab: string,
+  a1: string,
+): Promise<string[][]> {
   const r = await call<{ values?: string[][] }>(sa, "GET", `/${spreadsheetId}/values/${rangeOf(tab, a1)}`);
   return r.values ?? [];
 }

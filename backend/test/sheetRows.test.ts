@@ -12,6 +12,7 @@ import {
   durasiDariSheet,
   parseWaktuSheet,
   susunBarisSheet,
+  petaKolomSheet,
   cariBarisRespons,
   JUDUL_ASAL,
   JUDUL_LOKASI,
@@ -207,9 +208,8 @@ describe("judul kolom yang kurang", () => {
     expect(judulYangKurang(["A", "B"], ["A", "B", "C", "D"])).toEqual({ mulai: 2, nilai: ["C", "D"] });
   });
 
-  it("TIDAK menyentuh apa pun saat bentuk tabnya sudah berbeda", () => {
-    // Pertanyaan diubah atau kolom disusun ulang tim. Menulis judul baru di atasnya akan
-    // memberi nama salah pada data lama — kolom tanpa judul jauh lebih tidak berbahaya.
+  it("TIDAK menyentuh tab yang bukan buatan worker (tanpa kolom Nomor dan bukan awalan)", () => {
+    // Tab buatan tim yang kebetulan bernama sama dengan survei.
     expect(judulYangKurang(["A", "X"], ["A", "B", "C"])).toBeNull();
     expect(judulYangKurang(["A", "B", "C"], ["A", "B", "C"])).toBeNull();
     expect(judulYangKurang(["A", "B", "C", "D"], ["A", "B", "C"])).toBeNull();
@@ -232,9 +232,15 @@ describe("judul kolom yang kurang", () => {
       expect(judulYangKurang(ada, [...AWAL, ...ASAL])).toEqual({ mulai: ada.length, nilai: ASAL });
     });
 
-    it("pertanyaan yang sudah diubah pun tetap mendapat judulnya, di ujung kanan", () => {
+    it("pertanyaan yang teksnya diubah mendapat kolom BARU di ujung kanan; kolom lama tidak diganti namanya", () => {
       const ada = ["Nomor", "Q1 versi lama", ...BUNTUT];
-      expect(judulYangKurang(ada, [...AWAL, ...ASAL])).toEqual({ mulai: ada.length, nilai: ASAL });
+      expect(judulYangKurang(ada, [...AWAL, ...ASAL])).toEqual({ mulai: ada.length, nilai: ["Q1", ...ASAL] });
+    });
+
+    it("pertanyaan yang ditambahkan setelah tab terbentuk mendapat kolom di ujung kanan", () => {
+      const ada = [...AWAL, ...ASAL];
+      const harap = ["Nomor", "Q1", "Q2 baru", ...BUNTUT, ...ASAL];
+      expect(judulYangKurang(ada, harap)).toEqual({ mulai: ada.length, nilai: ["Q2 baru"] });
     });
 
     it("pertanyaan yang kebetulan berjudul Saluran tidak dianggap kolom asal", () => {
@@ -495,5 +501,168 @@ describe("kolom Username IG (Sheets)", () => {
     expect(baris[aktual.indexOf("Catatan QC")]).toBe("");
     expect(baris[aktual.indexOf(JUDUL_USERNAME_IG)]).toBe("@siti.ig");
     expect(baris[aktual.indexOf("Saluran")]).toBe("Instagram");
+  });
+});
+
+describe("susunBarisSheet — kolom pertanyaan ditaruh menurut JUDUL", () => {
+  const AWAL = ["Nomor", "Nama", "Sumber Kontak", "Mulai", "Selesai"];
+  const BUNTUT = ["Durasi (menit)", "Asesmen Durasi", "Lama Pengisian"];
+  const ID = ["6281", "Budi", "Pesan masuk", "2026-11-20 09:00", "2026-11-20 09:05"];
+  const DUR = [5, "Normal", "5 menit"];
+
+  it("pertanyaan ditambahkan di akhir: jawabannya TIDAK mendarat di kolom Durasi, durasinya tidak hilang", () => {
+    // Kejadian yang dicegah: tab dibuat dengan Q1, Q2; lalu "Nomor HP" ditambahkan.
+    const harap = [...AWAL, "Q1", "Q2", "Nomor HP", ...BUNTUT];
+    const nilai = [...ID, "a", "b", "628123", ...DUR];
+    const tabLama = [...AWAL, "Q1", "Q2", ...BUNTUT];
+    const baris = susunBarisSheet(harap, tabLama, nilai);
+    expect(baris).toEqual([...ID, "a", "b", ...DUR]); // Nomor HP menunggu judulnya
+    // Setelah ensureTab menambahkan judulnya di ujung kanan:
+    expect(susunBarisSheet(harap, [...tabLama, "Nomor HP"], nilai)).toEqual([...ID, "a", "b", ...DUR, "628123"]);
+  });
+
+  it("pertanyaan disisipkan di tengah: jawaban sesudahnya TIDAK bergeser", () => {
+    const harap = [...AWAL, "Q1", "Sisipan", "Q2", ...BUNTUT];
+    const nilai = [...ID, "a", "s", "b", ...DUR];
+    const tab = [...AWAL, "Q1", "Q2", ...BUNTUT, "Sisipan"];
+    expect(susunBarisSheet(harap, tab, nilai)).toEqual([...ID, "a", "b", ...DUR, "s"]);
+  });
+
+  it("pertanyaan dihapus: kolomnya dibiarkan kosong, yang lain tetap di tempatnya", () => {
+    const harap = [...AWAL, "Q2", ...BUNTUT];
+    const tab = [...AWAL, "Q1", "Q2", ...BUNTUT];
+    expect(susunBarisSheet(harap, tab, [...ID, "b", ...DUR])).toEqual([...ID, "", "b", ...DUR]);
+  });
+
+  it("kolom tim yang disisipkan di tengah tidak pernah diisi", () => {
+    const harap = [...AWAL, "Q1", ...BUNTUT];
+    const tab = [...AWAL, "Catatan QC", "Q1", ...BUNTUT];
+    expect(susunBarisSheet(harap, tab, [...ID, "a", ...DUR])).toEqual([...ID, "", "a", ...DUR]);
+  });
+
+  it("judul ganda dipasangkan menurut urutan kemunculan", () => {
+    // Survei lama dengan dua pertanyaan bertulisan sama, dan pertanyaan berjudul "Nama".
+    const harap = [...AWAL, "Alasan?", "Nama", "Alasan?", ...BUNTUT];
+    const nilai = [...ID, "x", "Siti", "y", ...DUR];
+    expect(susunBarisSheet(harap, harap, nilai)).toEqual(nilai);
+  });
+
+  it("judul dibandingkan setelah spasinya dirapikan", () => {
+    const harap = [...AWAL, "Umur? ", ...BUNTUT];
+    const tab = [...AWAL, " Umur?", ...BUNTUT];
+    expect(susunBarisSheet(harap, tab, [...ID, "30", ...DUR])).toEqual([...ID, "30", ...DUR]);
+  });
+
+  it("petaKolomSheet: -1 untuk judul yang belum ada di tab", () => {
+    expect(petaKolomSheet(["Nomor", "Q1", ...BUNTUT], ["Nomor", ...BUNTUT])).toEqual([0, -1, 1, 2, 3]);
+  });
+
+  it("pertanyaan baru berjudul 'Durasi (menit)' di ujung kanan tidak memindahkan buntut", () => {
+    const qs = [{ id: "1", text: "Q1" }];
+    const tab = sheetHeader(qs);
+    const harap = sheetHeader([...qs, { id: "2", text: "Durasi (menit)" }]);
+    const k1 = judulYangKurang(tab, harap);
+    expect(k1).toEqual({ mulai: tab.length, nilai: ["Durasi (menit)"] });
+    const tab2 = [...tab, "Durasi (menit)"];
+    expect(judulYangKurang(tab2, harap)).toBeNull(); // tidak menggandakan judul buntut
+    const peta = petaKolomSheet(harap, tab2);
+    expect(peta[harap.indexOf("Q1") + 1]).toBe(tab.length); // pertanyaan → kolom barunya
+    expect(peta[harap.lastIndexOf("Durasi (menit)")]).toBe(tab.indexOf("Durasi (menit)")); // buntut tetap
+  });
+
+  it("kolom tim berjudul 'Durasi (menit)' di ujung kanan tidak diisi dan tidak memicu judul ganda", () => {
+    const tab = [...sheetHeader([{ id: "1", text: "Q1" }]), "Durasi (menit)"];
+    const harap = sheetHeader([{ id: "1", text: "Q1" }]);
+    expect(judulYangKurang(tab, harap)).toBeNull();
+    expect(petaKolomSheet(harap, tab)).not.toContain(tab.length - 1);
+  });
+
+  it("judul kolom pertanyaan diubah tim: jawaban baru ke kolom baru di kanan, kolom itu tidak ditebak", () => {
+    // Pertukaran yang disengaja: data satu pertanyaan bisa terbagi dua kolom, tetapi kolom yang
+    // judulnya tidak dikenal (bisa milik tim, bisa pertanyaan terhapus) tidak pernah diisi.
+    const qs = [
+      { id: "1", text: "Q1" },
+      { id: "2", text: "Apakah Anda puas dengan layanan?" },
+    ];
+    const harap = sheetHeader(qs);
+    const tab = harap.map((j) => (j === "Apakah Anda puas dengan layanan?" ? "Kepuasan" : j));
+    expect(judulYangKurang(tab, harap)).toEqual({ mulai: tab.length, nilai: ["Apakah Anda puas dengan layanan?"] });
+    expect(petaKolomSheet(harap, tab)).not.toContain(6);
+  });
+
+  it("kolom tim di blok pertanyaan tidak pernah diisi, walau jumlah kolomnya pas", () => {
+    const tab = [...sheetHeader([{ id: "1", text: "Q1" }]).slice(0, 6), "Catatan QC", ...TRAILING_HEADER];
+    const harap = sheetHeader([
+      { id: "1", text: "Q1" },
+      { id: "2", text: "Q2 baru" },
+    ]);
+    expect(petaKolomSheet(harap, tab)).not.toContain(6);
+  });
+
+  it("pertanyaan berjudul 'Nama' tidak merebut kolom identitas yang judulnya diganti tim", () => {
+    const harap = sheetHeader([{ id: "1", text: "Nama" }]);
+    const tab = ["Nomor", "Nama Kontak", ...harap.slice(2)];
+    const peta = petaKolomSheet(harap, tab);
+    expect(peta[1]).toBe(1); // identitas Nama → kolom B
+    expect(peta[5]).toBe(5); // pertanyaan "Nama" → kolomnya sendiri
+  });
+
+  it("judul 'Nomor' diganti tim: nomor tetap tertulis di kolom A", () => {
+    const harap = sheetHeader([{ id: "1", text: "Q1" }]);
+    const tab = ["Nomor WA", ...harap.slice(1)];
+    expect(judulYangKurang(tab, harap)).toBeNull();
+    expect(petaKolomSheet(harap, tab)[0]).toBe(0);
+  });
+
+  it("perbaikan teks pertanyaan: jawaban berikutnya ke kolom baru di kanan, kolom lama dibiarkan", () => {
+    const tab = sheetHeader([{ id: "1", text: "Umur anda" }]);
+    const harap = sheetHeader([{ id: "1", text: "Umur Anda?" }]);
+    expect(judulYangKurang(tab, harap)).toEqual({ mulai: tab.length, nilai: ["Umur Anda?"] });
+    expect(petaKolomSheet(harap, [...tab, "Umur Anda?"])[5]).toBe(tab.length);
+  });
+
+  describe("putaran review keempat", () => {
+    const q = (...teks: string[]) => teks.map((x, i) => ({ id: String(i), text: x }));
+
+    it("judul lanjutan berulang: setelah pertanyaan dihapus, 'Mengapa?' tetap ke kolom milik induknya", () => {
+      const tab = sheetHeader(q("Puas?", "Mengapa?", "Rekomendasi?", "Mengapa?"));
+      const harap = sheetHeader(q("Rekomendasi?", "Mengapa?"));
+      const peta = petaKolomSheet(harap, tab);
+      expect(peta[5]).toBe(7); // Rekomendasi?
+      expect(peta[6]).toBe(8); // Mengapa? milik Rekomendasi?, bukan kolom G
+      expect(judulYangKurang(tab, harap)).toBeNull();
+    });
+
+    it("judul lanjutan berulang: pasangan yang disisipkan mendapat kolom baru, dan stabil", () => {
+      const tab = sheetHeader(q("Puas?", "Mengapa?", "Rekomendasi?", "Mengapa?"));
+      const harap = sheetHeader(q("Puas?", "Mengapa?", "Pakai lagi?", "Mengapa?", "Rekomendasi?", "Mengapa?"));
+      const kurang = judulYangKurang(tab, harap);
+      expect(kurang?.nilai).toEqual(["Pakai lagi?", "Mengapa?"]);
+      const tab2 = [...tab, ...kurang!.nilai];
+      expect(judulYangKurang(tab2, harap)).toBeNull(); // tidak ditambah berulang kali
+      const peta = petaKolomSheet(harap, tab2);
+      expect(peta.slice(5, 11)).toEqual([5, 6, tab.length, tab.length + 1, 7, 8]);
+    });
+
+    it("kolom yang disisipkan tim di blok identitas tidak menerima nilai identitas", () => {
+      const harap = sheetHeader(q("Q1"));
+      const tab = ["No.", ...harap];
+      const peta = petaKolomSheet(harap, tab);
+      expect(peta.slice(0, 6)).toEqual([1, 2, 3, 4, 5, 6]);
+      const kelurahan = [...harap.slice(0, 2), "Kelurahan", ...harap.slice(2)];
+      expect(petaKolomSheet(harap, kelurahan).slice(0, 5)).toEqual([0, 1, 3, 4, 5]);
+    });
+
+    it("judul 'Durasi (menit)' diganti tim: kolom buntut tetap terisi, Durasi ditambahkan sekali saja", () => {
+      const harap = sheetHeader(q("Q1"));
+      const tab = harap.map((j) => (j === "Durasi (menit)" ? "Durasi" : j));
+      const kurang = judulYangKurang(tab, harap);
+      expect(kurang?.nilai).toEqual(["Durasi (menit)"]);
+      const tab2 = [...tab, "Durasi (menit)"];
+      expect(judulYangKurang(tab2, harap)).toBeNull();
+      const peta = petaKolomSheet(harap, tab2);
+      expect(peta[harap.indexOf("Asesmen Durasi")]).toBe(tab.indexOf("Asesmen Durasi"));
+      expect(peta[harap.indexOf("Durasi (menit)")]).toBe(tab.length);
+    });
   });
 });
