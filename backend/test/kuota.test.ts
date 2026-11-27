@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { periksaKuota, sisaKuota, persenKuota, semuaSurveiPenuh } from "../src/lib/kuota.js";
+import {
+  periksaKuota,
+  sisaKuota,
+  persenKuota,
+  semuaSurveiPenuh,
+  simulasiPulih,
+  bacaFilterProvinsi,
+  TANPA_PROVINSI,
+} from "../src/lib/kuota.js";
 import { readFileSync } from "node:fs";
 import { provinsiDariAtribut, pesanKuotaPenuh, PESAN_KUOTA_PENUH_BAWAAN } from "../src/services/kuotaSurvei.js";
 import { PROVINSI } from "../src/lib/wilayah.js";
@@ -330,10 +338,7 @@ describe("saringJawaban — pertanyaan yang dilompati percabangan maju", () => {
   it("penyaringan keluar tetap mengalahkan lompatan maju", () => {
     // Consent "Tidak" di urutan 0 menghentikan survei: tak ada satu pun pertanyaan setelahnya
     // yang berlaku, termasuk yang punya percabangan sendiri.
-    const q = [
-      { id: "consent", options: { branches: [{ goto: "end", value: "Tidak" }] } },
-      ...questions,
-    ];
+    const q = [{ id: "consent", options: { branches: [{ goto: "end", value: "Tidak" }] } }, ...questions];
     const r = saringJawaban(q, [
       { questionId: "consent", value: "Tidak" },
       { questionId: "mbg", value: "Ya" },
@@ -405,5 +410,76 @@ describe("pesanKuotaPenuh", () => {
     const berkas = readFileSync(new URL("../../src/pages/survey/constants.js", import.meta.url), "utf8");
     const cocok = berkas.match(/PESAN_KUOTA_PENUH_BAWAAN\s*=\s*"([^"]+)"/);
     expect(cocok?.[1]).toBe(PESAN_KUOTA_PENUH_BAWAAN);
+  });
+});
+
+describe("simulasiPulih — perkiraan respons tertahan yang muat kuota", () => {
+  const dasar = {
+    targetGlobal: null as number | null,
+    terisiGlobal: 0,
+    targetProvinsi: new Map<string, number>(),
+    terisiProvinsi: new Map<string, number>(),
+    sudahDiterima: new Set<string>(),
+  };
+  const c = (kodeProvinsi: string | null, contactId: string) => ({ kodeProvinsi, contactId });
+
+  it("jatah provinsi habis di tengah jalan: sisanya tidak muat", () => {
+    const hasil = simulasiPulih([c("32", "a"), c("32", "b"), c("32", "c")], {
+      ...dasar,
+      targetProvinsi: new Map([["32", 5]]),
+      terisiProvinsi: new Map([["32", 3]]),
+    });
+    expect(hasil).toEqual([true, true, false]);
+  });
+
+  it("batas global membatasi semua provinsi sekaligus", () => {
+    const hasil = simulasiPulih([c("32", "a"), c("33", "b"), c(null, "c")], {
+      ...dasar,
+      targetGlobal: 10,
+      terisiGlobal: 9,
+    });
+    expect(hasil).toEqual([true, false, false]);
+  });
+
+  it("provinsi tanpa kuota dan respons tanpa provinsi hanya tunduk pada batas global", () => {
+    const hasil = simulasiPulih([c("35", "a"), c(null, "b")], {
+      ...dasar,
+      targetProvinsi: new Map([["32", 1]]),
+      terisiProvinsi: new Map([["32", 1]]),
+    });
+    expect(hasil).toEqual([true, true]);
+  });
+
+  it("kontak yang sudah diterima — atau sudah terpulihkan di daftar yang sama — dilewati", () => {
+    const hasil = simulasiPulih([c("32", "a"), c("32", "b"), c("32", "b")], {
+      ...dasar,
+      sudahDiterima: new Set(["a"]),
+    });
+    expect(hasil).toEqual([false, true, false]);
+  });
+
+  it("penolak consent lolos tanpa memakan jatah — sama dengan pulihkanRespons", () => {
+    const hasil = simulasiPulih([{ kodeProvinsi: "32", contactId: "a", consentDitolak: true }, c("32", "b")], {
+      ...dasar,
+      targetGlobal: 5,
+      terisiGlobal: 4,
+    });
+    expect(hasil).toEqual([true, true]);
+  });
+});
+
+describe("bacaFilterProvinsi — opsi --provinsi= skrip pulihkan:kuota", () => {
+  it("menerima kode dan nama, membuang duplikat", () => {
+    expect(bacaFilterProvinsi("32, Jawa Tengah,32").kunci.sort()).toEqual(["32", "33"]);
+  });
+
+  it('"tanpa" = respons yang provinsinya tidak diketahui', () => {
+    expect(bacaFilterProvinsi("tanpa,31").kunci.sort()).toEqual(["31", TANPA_PROVINSI].sort());
+  });
+
+  it("yang tidak dikenal dilaporkan, bukan diabaikan diam-diam", () => {
+    const f = bacaFilterProvinsi("32,Jawa Barta,99");
+    expect(f.kunci).toEqual(["32"]);
+    expect(f.tidakDikenal).toEqual(["Jawa Barta", "99"]);
   });
 });

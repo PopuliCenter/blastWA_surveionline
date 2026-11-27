@@ -367,12 +367,10 @@ export function SurveyResponses({ survey, onClose }) {
           Jawabannya disimpan, tetapi <strong>tidak dihitung</strong> dan <strong>tidak ikut</strong> berkas Excel, CSV,
           maupun Google Sheets.
           {kuotaCount
-            ? " Bila kuotanya dinaikkan, yang ditolak kuota dan jawabannya lengkap bisa dipulihkan dengan skrip "
+            ? " Bila kuotanya dinaikkan, yang ditolak kuota dan jawabannya lengkap bisa dipulihkan lewat tombol Pulihkan di layar Kuota survei (daftar Survei → Kuota) — semua sekaligus atau per provinsi."
             : null}
-          {kuotaCount ? <code>pulihkan:kuota</code> : null}
-          {kuotaCount ? "." : null}
           {ditutupCount
-            ? ` Yang bertanda "setelah ditutup" baru bisa dipulihkan${kuotaCount ? " dengan skrip yang sama" : " dengan skrip pulihkan:kuota"} bila surveinya dibuka lagi.`
+            ? ` Yang bertanda "setelah ditutup" baru bisa dipulihkan${kuotaCount ? " dengan cara yang sama" : " lewat tombol Pulihkan di layar Kuota survei"} bila surveinya dibuka lagi.`
             : null}
         </Notice>
       ) : null}

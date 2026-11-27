@@ -310,6 +310,7 @@ export async function pulihkanRespons(responseId: string): Promise<HasilPulih> {
         surveyId: true,
         contactId: true,
         kodeProvinsi: true,
+        consentDitolak: true,
         ditolakKuotaPada: true,
         alasanDitolakKuota: true,
         survey: { select: { status: true } },
@@ -337,7 +338,10 @@ export async function pulihkanRespons(responseId: string): Promise<HasilPulih> {
       select: { id: true },
     });
     if (sudahAda) return "sudah-diterima";
-    if (!periksaKuota(await angkaKuota(r.surveyId, r.kodeProvinsi, tx)).boleh) return "masih-penuh";
+    // Penolak consent tidak pernah dihitung ke kuota (sama dengan tutupRespons), jadi tidak
+    // perlu menunggu jatah. Yang sampai di sini hanyalah yang masuk setelah survei ditutup.
+    if (!r.consentDitolak && !periksaKuota(await angkaKuota(r.surveyId, r.kodeProvinsi, tx)).boleh)
+      return "masih-penuh";
     await tx.surveyResponse.update({
       where: { id: responseId },
       data: { ditolakKuotaPada: null, alasanDitolakKuota: null },

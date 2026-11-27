@@ -9,6 +9,7 @@ import { buildSurveyFlow } from "../lib/flowJson.js";
 import { PROVINSI } from "../lib/wilayah.js";
 import { SALURAN_PERTANYAAN, pertanyaanBerlaku } from "../lib/saluranPertanyaan.js";
 import { ALASAN_DITUTUP, DIHITUNG_KE_KUOTA } from "../services/kuotaSurvei.js";
+import { TANPA_PROVINSI, pulihkanDitolakSurvei, ringkasDitolak } from "../services/pulihKuota.js";
 
 // Ditolak karena kuota penuh — BUKAN yang masuk setelah survei ditutup. OR dengan null:
 // `not` saja di SQL membuang baris yang alasannya kosong.
@@ -152,7 +153,12 @@ export async function galatSimpanSurvei(
     const kini = id ? await prisma.survey.findUnique({ where: { id }, select: { title: true } }) : null;
     if (!kini || kini.title !== judul) {
       const lain = await prisma.survey.findMany({ where: id ? { id: { not: id } } : {}, select: { title: true } });
-      if (tabBertabrakan(judul, lain.map((s) => s.title)))
+      if (
+        tabBertabrakan(
+          judul,
+          lain.map((s) => s.title),
+        )
+      )
         return `Judul "${judul}" sudah dipakai survei lain. Google Sheets menyimpan tiap survei di tab bernama sama dengan judulnya, jadi data kedua survei akan bercampur. Pakai judul lain.`;
     }
   }
@@ -433,14 +439,21 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
           ? (["whatsapp", "instagram"] as const).filter((sal) => !wilayah.some((q) => pertanyaanBerlaku(q, sal)))
           : [],
       teksPertanyaanProvinsi: survey?.questionProvinsiId
-        ? ((await prisma.question.findUnique({
-            where: { id: survey.questionProvinsiId },
-            select: { text: true },
-          })) ?? null)?.text ?? null
+        ? ((
+            (await prisma.question.findUnique({
+              where: { id: survey.questionProvinsiId },
+              select: { text: true },
+            })) ?? null
+          )?.text ?? null)
         : null,
       penolakConsent,
       ditolakKuota,
       ditolakKuotaLengkap,
+      // Rincian untuk tombol "Pulihkan": berapa yang tertahan per provinsi dan berapa yang
+      // muat dengan kuota sekarang. Hitungannya sama dengan skrip pulihkan:kuota.
+      // Termasuk yang masuk setelah survei ditutup: begitu surveinya dibuka lagi, respons itu
+      // ikut bisa dipulihkan walau tidak terhitung di ditolakKuota.
+      pemulihan: await ringkasDitolak(id).then((r) => (r?.ditolak ? r : null)),
       // Tanpa provinsi = responden selesai yang provinsinya tidak diketahui. Ditampilkan
       // apa adanya: menyembunyikannya membuat jumlah per provinsi tampak tidak menjumlah.
       tanpaProvinsi: terisi.get("") ?? 0,
@@ -459,7 +472,9 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
       .object({
         targetResponden: z.coerce.number().int().min(0).nullable().optional(),
         provinsi: z
-          .array(z.object({ kodeProvinsi: z.string().min(2).max(2), target: z.coerce.number().int().min(0).nullable() }))
+          .array(
+            z.object({ kodeProvinsi: z.string().min(2).max(2), target: z.coerce.number().int().min(0).nullable() }),
+          )
           .max(40)
           .optional(),
       })
@@ -486,4 +501,43 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
     }
     return { ok: true };
   });
+
+  // Pulihkan respons yang ditolak kuota, setelah targetnya dinaikkan. Pintu yang sama dengan
+  // skrip pulihkan:kuota — lihat services/pulihKuota.ts. `provinsi` membatasi respons mana
+  // yang dicoba (kode provinsi, atau "tanpa" untuk yang provinsinya tak diketahui); kosong
+  // berarti semua. Viewer sudah ditolak penjaga tulis global.
+  app.post("/api/surveys/:id/kuota/pulihkan", async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const parsed = z
+      .object({
+        provinsi: z
+          .array(z.string().refine((k) => k === TANPA_PROVINSI || PROVINSI.some((p) => p.kode === k)))
+          .max(40)
+          .optional(),
+      })
+      .safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: "Daftar provinsi tidak sah." });
+    if (!(await prisma.survey.findUnique({ where: { id }, select: { id: true } })))
+      return reply.code(404).send({ error: "Survei tidak ditemukan." });
+    // Dua kali tekan (atau dua admin bersamaan) tidak berbahaya — tiap respons dipulihkan di
+    // bawah kunci dan yang sudah dipulihkan tidak tersentuh lagi — tetapi pemulihan kedua
+    // hanya mengulang pemeriksaan yang sama dan laporannya membingungkan. Ditolak saja.
+    if (pemulihanBerjalan.has(id))
+      return reply.code(409).send({ error: "Pemulihan survei ini sedang berjalan. Tunggu sampai selesai." });
+    pemulihanBerjalan.add(id);
+    try {
+      const hasil = await pulihkanDitolakSurvei(id, parsed.data.provinsi);
+      const sheet = await prisma.sheetConfig.findUnique({ where: { id: "default" }, select: { enabled: true } });
+      req.log.info(
+        { surveyId: id, provinsi: parsed.data.provinsi ?? "semua", ...hasil, perProvinsi: undefined },
+        "pulihkan kuota",
+      );
+      return { ...hasil, sheetsAktif: Boolean(sheet?.enabled) };
+    } finally {
+      pemulihanBerjalan.delete(id);
+    }
+  });
 }
+
+// Survei yang sedang dipulihkan — satu proses backend, jadi cukup di memori.
+const pemulihanBerjalan = new Set<string>();

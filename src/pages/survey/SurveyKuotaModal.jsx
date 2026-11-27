@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { api } from "../../lib/api";
 import { Modal, Button, Input, Select, Notice, Loading, Badge, useLoader, useIsMobile, theme } from "../../lib/ui";
+import { confirmDialog } from "../../lib/confirm";
 
 // Kuota responden per survei: batas global dan batas per provinsi.
 //
@@ -33,7 +34,183 @@ function Bilah({ target, terisi }) {
   );
 }
 
-export function SurveyKuotaModal({ survey, onClose }) {
+// Kunci provinsi untuk API pemulihan: kode, atau "tanpa" untuk yang provinsinya tak diketahui.
+const kunciProvinsi = (p) => p.kodeProvinsi ?? "tanpa";
+
+// ===== Respons yang tertahan kuota =====
+//
+// Menaikkan target TIDAK memulihkan apa pun dengan sendirinya: respons yang sudah ditolak
+// tetap tidak dihitung, tidak ikut ekspor, dan tidak ada di Google Sheets. Panel ini
+// memulihkannya — semua sekaligus, atau per provinsi supaya provinsi lain yang kebetulan
+// masih punya sisa jatah tidak ikut terisi.
+//
+// Angka "muat" adalah perkiraan dari kuota TERSIMPAN; pemulihan sungguhan memeriksa ulang
+// tiap respons, jadi angka akhirnya bisa sedikit berbeda bila responden lain sedang masuk.
+// "Muat" per provinsi dihitung seolah provinsi itu SAJA yang dipulihkan — angka antar-baris
+// tidak bisa dijumlahkan bila target global yang membatasi.
+function PanelPemulihan({ survey, p, kotor, onHasil, onSelesai }) {
+  const isMobile = useIsMobile();
+  const [sibuk, setSibuk] = useState(null); // null | "semua" | kunci provinsi
+  const [err, setErr] = useState("");
+
+  const globalPenuh = typeof p.targetGlobal === "number" && p.terisiGlobal >= p.targetGlobal;
+  const baris = p.perProvinsi.filter((b) => b.bisaDipulihkan > 0);
+
+  const pulihkan = async (b) => {
+    const jumlah = b ? b.muat : p.muat;
+    const nama = b ? b.nama : "semua provinsi";
+    const ok = await confirmDialog({
+      title: "Pulihkan respons",
+      message:
+        `Pulihkan hingga ${angka(jumlah)} respons dari ${nama}? Respons yang dipulihkan dihitung ke kuota, ` +
+        "ikut ekspor Excel/CSV dan laporan, dan dikirim ke Google Sheets." +
+        (b ? " Provinsi lain tidak disentuh." : ""),
+      confirmText: "Pulihkan",
+      tone: "primary",
+    });
+    if (!ok) return;
+    setErr("");
+    onHasil(null);
+    setSibuk(b ? kunciProvinsi(b) : "semua");
+    try {
+      const h = await api.pulihkanKuota(survey.id, b ? [kunciProvinsi(b)] : undefined);
+      onHasil({ ...h, nama });
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setSibuk(null);
+      // Selalu muat ulang, juga saat gagal: pemulihan berjalan per respons, jadi galat di
+      // tengah jalan (atau 409 karena pemulihan lain sedang berjalan) tetap mengubah angka.
+      await onSelesai().catch(() => {});
+    }
+  };
+
+  return (
+    <div style={{ border: `1px solid ${theme.border}`, borderRadius: 10, padding: 14, marginBottom: 14 }}>
+      <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 6 }}>Respons tertahan kuota</div>
+      <div style={{ fontSize: 12.5, color: theme.textMuted, lineHeight: 1.55 }}>
+        {angka(p.ditolak)} respons ditolak karena kuotanya penuh — jawabannya disimpan, tetapi tidak dihitung dan tidak
+        ikut ekspor maupun Google Sheets.{" "}
+        {p.bisaDipulihkan > 0 ? (
+          <>
+            <strong>{angka(p.bisaDipulihkan)}</strong> berjawaban lengkap dan bisa dipulihkan;{" "}
+            <strong>{angka(p.muat)}</strong> di antaranya muat dengan kuota sekarang. Menaikkan target saja tidak
+            memulihkannya — naikkan targetnya, simpan, lalu tekan Pulihkan.
+          </>
+        ) : (
+          "Tidak ada yang bisa dipulihkan sekarang."
+        )}
+        {p.sudahDiterima > 0
+          ? ` ${angka(p.sudahDiterima)} tidak perlu dipulihkan karena orangnya sudah mengisi ulang dan diterima.`
+          : ""}
+        {p.dihentikan > 0
+          ? ` ${angka(p.dihentikan)} dihentikan di pertanyaan wilayah, jadi jawabannya tidak lengkap dan tidak bisa dipulihkan.`
+          : ""}
+        {p.tertahanTutup > 0
+          ? ` ${angka(p.tertahanTutup)} masuk setelah survei ditutup — buka lagi surveinya (status Aktif) bila ingin ikut dipulihkan.`
+          : ""}
+      </div>
+
+      {p.bisaDipulihkan > 0 && globalPenuh ? (
+        <div style={{ fontSize: 12.5, color: theme.red, marginTop: 8 }}>
+          Target responden seluruh survei sudah terpenuhi ({angka(p.terisiGlobal)} dari {angka(p.targetGlobal)}).
+          Naikkan dulu target di atas sebanyak respons yang ingin dipulihkan.
+        </div>
+      ) : null}
+      {baris.length > 1 && typeof p.targetGlobal === "number" ? (
+        <div style={{ fontSize: 12.5, color: theme.textMuted, marginTop: 8 }}>
+          Angka &ldquo;muat&rdquo; tiap provinsi dihitung seolah hanya provinsi itu yang dipulihkan. Target seluruh
+          survei dipakai bersama, jadi angkanya tidak bisa dijumlahkan — memulihkan satu provinsi bisa mengurangi jatah
+          provinsi lain.
+        </div>
+      ) : null}
+      {kotor ? (
+        <div style={{ fontSize: 12.5, color: theme.textMuted, marginTop: 8 }}>
+          Ada perubahan kuota yang belum disimpan. Simpan dulu — pemulihan memakai kuota yang tersimpan.
+        </div>
+      ) : null}
+
+      {err ? <Notice>{err}</Notice> : null}
+
+      {baris.length ? (
+        <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
+          {baris.map((b) => (
+            <div
+              key={kunciProvinsi(b)}
+              style={{
+                display: "grid",
+                gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "minmax(0,1fr) auto",
+                gap: 8,
+                alignItems: "center",
+                background: theme.surfaceAlt,
+                borderRadius: 8,
+                padding: "8px 10px",
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>{b.nama}</div>
+                <div style={{ fontSize: 12, color: theme.textMuted }}>
+                  {angka(b.bisaDipulihkan)} tertahan · {angka(b.muat)} muat sekarang
+                  {b.kodeProvinsi
+                    ? typeof b.target === "number"
+                      ? ` · kuota terisi ${angka(b.terisi)} dari ${angka(b.target)}`
+                      : " · tanpa batas provinsi"
+                    : ""}
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={Boolean(sibuk) || kotor || b.muat === 0}
+                onClick={() => pulihkan(b)}
+              >
+                {sibuk === kunciProvinsi(b)
+                  ? "Memulihkan..."
+                  : b.muat === 0
+                    ? "Kuota penuh"
+                    : `Pulihkan ${angka(b.muat)}`}
+              </Button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {baris.length > 1 ? (
+        <div style={{ marginTop: 10 }}>
+          <Button size="sm" disabled={Boolean(sibuk) || kotor || p.muat === 0} onClick={() => pulihkan(null)}>
+            {sibuk === "semua" ? "Memulihkan..." : `Pulihkan semua yang muat (${angka(p.muat)})`}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// Laporan hasil pemulihan. Dipegang modal induk, bukan panel: bila semua respons sudah
+// terpulihkan, panelnya hilang setelah dimuat ulang — laporannya tidak boleh ikut hilang.
+function LaporanPemulihan({ hasil }) {
+  return (
+    <Notice kind={hasil.dipulihkan > 0 ? "success" : "info"}>
+      <strong>{angka(hasil.dipulihkan)}</strong> respons dari {hasil.nama} dipulihkan
+      {hasil.dipulihkan > 0
+        ? hasil.sheetsAktif
+          ? " dan sedang dikirim ke Google Sheets."
+          : ". Integrasi Google Sheets belum aktif — barisnya menyusul lewat tombol “Dorong yang Tertunda” di halaman Google Sheets setelah diaktifkan."
+        : "."}
+      {hasil.masihPenuh > 0
+        ? ` ${angka(hasil.masihPenuh)} dilewati karena kuotanya penuh — naikkan lagi targetnya.`
+        : ""}
+      {hasil.sudahDiterima > 0
+        ? ` ${angka(hasil.sudahDiterima)} dilewati karena orangnya sudah mengisi ulang dan diterima.`
+        : ""}
+      {hasil.masihDitutup > 0 ? ` ${angka(hasil.masihDitutup)} dilewati karena masuk setelah survei ditutup.` : ""}
+    </Notice>
+  );
+}
+
+// onPulih: dipanggil setelah ada respons yang dipulihkan, supaya daftar survei di belakang
+// modal ikut memperbarui jumlah respons dan penolakannya.
+export function SurveyKuotaModal({ survey, onClose, onPulih }) {
   const isMobile = useIsMobile();
   const { data, loading, error, reload } = useLoader(useCallback(() => api.getKuota(survey.id), [survey.id]));
   const [global, setGlobal] = useState(null); // null = belum disentuh, pakai nilai server
@@ -41,6 +218,7 @@ export function SurveyKuotaModal({ survey, onClose }) {
   const [tambah, setTambah] = useState("");
   const [sibuk, setSibuk] = useState(false);
   const [err, setErr] = useState("");
+  const [hasilPulih, setHasilPulih] = useState(null);
 
   const d = data;
   const nilaiGlobal = global !== null ? global : (d?.targetResponden ?? "");
@@ -73,6 +251,8 @@ export function SurveyKuotaModal({ survey, onClose }) {
       });
       setGlobal(null);
       setUbah({});
+      // Laporan pemulihan sebelumnya ("naikkan lagi targetnya") sudah usang begitu kuota baru disimpan.
+      setHasilPulih(null);
       await reload();
     } catch (e) {
       setErr(e.message);
@@ -95,7 +275,9 @@ export function SurveyKuotaModal({ survey, onClose }) {
       {error ? <Notice>{error}</Notice> : null}
       {err ? <Notice>{err}</Notice> : null}
 
-      {loading ? (
+      {/* Loading hanya saat pertama: memuat ulang setelah simpan/pulihkan tidak boleh
+          melepas isi modal (dan laporan hasilnya) dari layar. */}
+      {loading && !d ? (
         <Loading />
       ) : !d ? null /* gagal memuat — galatnya sudah tampil di Notice di atas */ : (
         <>
@@ -120,19 +302,24 @@ export function SurveyKuotaModal({ survey, onClose }) {
                 berakhir di situ, tetapi tidak berisi data.
               </div>
             ) : null}
-            {d.ditolakKuota > 0 ? (
-              <div style={{ fontSize: 12.5, color: theme.textMuted, marginTop: 4 }}>
-                {angka(d.ditolakKuota)} responden <strong>ditolak</strong> karena kuotanya sudah penuh — jawabannya
-                disimpan, tetapi tidak dihitung dan tidak ikut ekspor maupun Google Sheets.{" "}
-                {d.ditolakKuotaLengkap > 0
-                  ? `${angka(d.ditolakKuotaLengkap)} di antaranya berjawaban lengkap dan bisa dipulihkan setelah target dinaikkan (skrip pulihkan:kuota); menaikkan target saja tidak memulihkannya.`
-                  : "Semuanya dihentikan di pertanyaan wilayah, jadi jawabannya tidak lengkap dan tidak bisa dipulihkan."}
-              </div>
-            ) : null}
             {typeof d.targetResponden === "number" ? (
               <Bilah target={d.targetResponden} terisi={d.terisiGlobal} />
             ) : null}
           </div>
+
+          {hasilPulih ? <LaporanPemulihan hasil={hasilPulih} /> : null}
+          {d.pemulihan ? (
+            <PanelPemulihan
+              survey={survey}
+              p={d.pemulihan}
+              kotor={kotor}
+              onHasil={(h) => {
+                setHasilPulih(h);
+                if (h?.dipulihkan) onPulih?.();
+              }}
+              onSelesai={reload}
+            />
+          ) : null}
 
           <div style={{ fontWeight: 700, fontSize: 13.5, margin: "0 0 8px" }}>Kuota per provinsi</div>
 
@@ -169,10 +356,10 @@ export function SurveyKuotaModal({ survey, onClose }) {
 
           {adaKuotaProvinsi && !d.sumberProvinsi ? (
             <Notice kind="warning">
-              Survei ini <strong>belum punya sumber provinsi</strong> — tidak ada pertanyaan bertipe Wilayah, dan
-              belum ada pertanyaan lain yang ditandai sebagai sumber provinsi. Akibatnya responden yang datang sendiri
-              lewat kata pemicu tidak terhitung ke provinsi mana pun, kuota di bawah tidak akan pernah penuh, dan
-              sebarannya meleset tanpa gejala. Tambahkan pertanyaan bertipe Wilayah di editor survei, atau jalankan{" "}
+              Survei ini <strong>belum punya sumber provinsi</strong> — tidak ada pertanyaan bertipe Wilayah, dan belum
+              ada pertanyaan lain yang ditandai sebagai sumber provinsi. Akibatnya responden yang datang sendiri lewat
+              kata pemicu tidak terhitung ke provinsi mana pun, kuota di bawah tidak akan pernah penuh, dan sebarannya
+              meleset tanpa gejala. Tambahkan pertanyaan bertipe Wilayah di editor survei, atau jalankan{" "}
               <code>npm run backfill:provinsi -- --apply</code> yang akan menandai pertanyaan provinsi yang sudah ada.
             </Notice>
           ) : null}

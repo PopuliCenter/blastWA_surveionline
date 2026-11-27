@@ -8,6 +8,8 @@
 // tidak diisi tidak boleh memakan jatah orang lain — kalau dihitung, satu gelombang blast
 // yang separuhnya diabaikan akan menutup survei padahal datanya belum terkumpul.
 
+import { kodeProvinsiDari } from "./wilayah.js";
+
 export type BatasKuota = {
   targetGlobal: number | null; // null = tanpa batas
   terisiGlobal: number;
@@ -16,8 +18,7 @@ export type BatasKuota = {
 };
 
 export type HasilKuota =
-  | { boleh: true }
-  | { boleh: false; alasan: "global" | "provinsi"; target: number; terisi: number };
+  { boleh: true } | { boleh: false; alasan: "global" | "provinsi"; target: number; terisi: number };
 
 function penuh(target: number | null, terisi: number): boolean {
   return typeof target === "number" && target >= 0 && terisi >= target;
@@ -61,4 +62,76 @@ export type SurveiKuotaRingkas = { target: number | null; terisi: number };
 export function semuaSurveiPenuh(daftar: readonly SurveiKuotaRingkas[]): boolean {
   if (!daftar.length) return false;
   return daftar.every((s) => s.target !== null && s.target >= 0 && s.terisi >= s.target);
+}
+
+// ===== Perkiraan pemulihan respons yang ditolak kuota =====
+//
+// Berapa respons tertahan yang AKAN lolos bila dipulihkan sekarang, dengan kuota yang
+// berlaku. Disimulasikan URUT seperti pemulihan sungguhan (paling lama ditolak lebih dulu):
+// tiap respons yang lolos memakan satu jatah global dan satu jatah provinsinya, sehingga
+// respons berikutnya bisa saja tidak muat lagi. Menjumlahkan sisa kuota per provinsi saja
+// keliru — batas global ikut membatasi semuanya sekaligus.
+//
+// Hasilnya hanya PERKIRAAN untuk layar: pemulihan sungguhan memeriksa ulang di bawah kunci,
+// dan responden yang sedang selesai bisa mengambil jatah lebih dulu.
+// consentDitolak: penolak consent (yang masuk setelah survei ditutup) — tidak pernah dihitung
+// ke kuota, jadi lolos tanpa memakan jatah, seperti di pulihkanRespons.
+export type CalonPulih = { kodeProvinsi: string | null; contactId: string; consentDitolak?: boolean };
+
+export function simulasiPulih(
+  calon: readonly CalonPulih[],
+  b: {
+    targetGlobal: number | null;
+    terisiGlobal: number;
+    targetProvinsi: ReadonlyMap<string, number>; // provinsi tanpa kuota tidak tercantum
+    terisiProvinsi: ReadonlyMap<string, number>;
+    sudahDiterima: ReadonlySet<string>; // kontak yang sudah punya respons diterima
+  },
+): boolean[] {
+  let global = b.terisiGlobal;
+  const prov = new Map(b.terisiProvinsi);
+  const kontak = new Set(b.sudahDiterima);
+  return calon.map((c) => {
+    // Kontak yang sudah tercatat diterima dilewati pemulihan — dobel di spreadsheet.
+    if (kontak.has(c.contactId)) return false;
+    if (c.consentDitolak) {
+      kontak.add(c.contactId);
+      return true;
+    }
+    const kode = c.kodeProvinsi;
+    const hasil = periksaKuota({
+      targetGlobal: b.targetGlobal,
+      terisiGlobal: global,
+      targetProvinsi: kode ? (b.targetProvinsi.get(kode) ?? null) : null,
+      terisiProvinsi: kode ? (prov.get(kode) ?? 0) : 0,
+    });
+    if (!hasil.boleh) return false;
+    global++;
+    if (kode) prov.set(kode, (prov.get(kode) ?? 0) + 1);
+    kontak.add(c.contactId);
+    return true;
+  });
+}
+
+// Kunci filter untuk respons yang provinsinya tidak diketahui.
+export const TANPA_PROVINSI = "tanpa";
+
+// "32,33" / "Jawa Barat, Jawa Tengah" / "tanpa" → kunci provinsi. Nama dicocokkan lewat pembaca
+// yang sama dengan jawaban Wilayah dan atribut impor, jadi "DKI" maupun "Jawa Barat" sah.
+export function bacaFilterProvinsi(teks: string): { kunci: string[]; tidakDikenal: string[] } {
+  const hasil = new Set<string>();
+  const tidakDikenal: string[] = [];
+  for (const bagian of teks
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean)) {
+    if (bagian.toLowerCase() === TANPA_PROVINSI) {
+      hasil.add(TANPA_PROVINSI);
+      continue;
+    }
+    const kode = kodeProvinsiDari(bagian);
+    if (kode) hasil.add(kode);
+    else tidakDikenal.push(bagian);
+  }
+  return { kunci: [...hasil], tidakDikenal };
 }

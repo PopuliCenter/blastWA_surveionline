@@ -19,6 +19,14 @@
  *   npm run pulihkan:kuota                              # ringkasan seluruh survei
  *   npm run pulihkan:kuota -- --survei=<id>             # pratinjau satu survei
  *   npm run pulihkan:kuota -- --survei=<id> --apply     # benar-benar memulihkan
+ *   npm run pulihkan:kuota -- --survei=<id> --provinsi=32,33          # pratinjau dua provinsi
+ *   npm run pulihkan:kuota -- --survei=<id> --provinsi=32,33 --apply  # pulihkan dua provinsi saja
+ *
+ * --provinsi= menerima kode ("32") maupun nama ("Jawa Barat"), dipisah koma; "tanpa" untuk
+ * respons yang provinsinya tidak diketahui. Hanya respons dari provinsi itu yang DICOBA,
+ * jadi provinsi lain tidak ikut terisi walau masih punya sisa jatah.
+ *
+ * Tombol "Pulihkan" di layar Kuota memakai layanan yang sama (services/pulihKuota.ts).
  *
  * --apply sengaja mewajibkan --survei: memulihkan seluruh survei sekaligus terlalu mudah
  * dilakukan tanpa sengaja.
@@ -27,8 +35,8 @@
  */
 import { prisma } from "../db.js";
 import { connection } from "../redis.js";
-import { enqueueSheetSync, sheetQueue } from "../queue/sheetQueue.js";
-import { pulihkanRespons } from "../services/kuotaSurvei.js";
+import { sheetQueue } from "../queue/sheetQueue.js";
+import { bacaFilterProvinsi, pulihkanDitolakSurvei, ringkasDitolak } from "../services/pulihKuota.js";
 
 function argumen(nama: string): string | null {
   const awalan = `--${nama}=`;
@@ -36,13 +44,48 @@ function argumen(nama: string): string | null {
   return a ? a.slice(awalan.length).trim() || null : null;
 }
 
+const angka = (n: number) => n.toLocaleString("id-ID");
+
 async function main(): Promise<void> {
   const apply = process.argv.includes("--apply");
   const surveiId = argumen("survei");
+  const teksProvinsi = argumen("provinsi");
   if (apply && !surveiId) {
     console.log("--apply wajib disertai --survei=<id>. Jalankan tanpa --apply untuk melihat daftar survei.");
     process.exitCode = 1;
     return;
+  }
+  if (surveiId && /^<.*>$/.test(surveiId)) {
+    console.log("Ganti <id> dengan id survei sungguhan — lihat daftarnya dengan menjalankan skrip tanpa opsi.");
+    process.exitCode = 1;
+    return;
+  }
+
+  let filter: string[] | undefined;
+  // --provinsi yang ADA tetapi tidak terbaca (ditulis "--provinsi 32" dengan spasi, atau
+  // nilainya kosong) dihentikan: diam-diam memperlakukannya sebagai "semua provinsi" justru
+  // mengisi provinsi yang ingin dihindari.
+  const adaOpsiProvinsi = process.argv.some((x) => x === "--provinsi" || x.startsWith("--provinsi="));
+  if (adaOpsiProvinsi && !teksProvinsi) {
+    console.log("--provinsi perlu nilai, tanpa spasi: --provinsi=32,33 (kode atau nama provinsi).");
+    process.exitCode = 1;
+    return;
+  }
+  if (teksProvinsi) {
+    const f = bacaFilterProvinsi(teksProvinsi);
+    // Nama yang salah ketik DIHENTIKAN, bukan dilewati: memulihkan "semua kecuali yang salah
+    // ketik" diam-diam bisa membuat provinsi yang dimaksud justru tidak ikut.
+    if (f.tidakDikenal.length) {
+      console.log(`Provinsi tidak dikenal: ${f.tidakDikenal.join(", ")}. Pakai kode (mis. 32) atau nama resmi.`);
+      process.exitCode = 1;
+      return;
+    }
+    if (!f.kunci.length) {
+      console.log("--provinsi tidak berisi provinsi apa pun. Contoh: --provinsi=32,33");
+      process.exitCode = 1;
+      return;
+    }
+    filter = f.kunci;
   }
 
   const surveys = await prisma.survey.findMany({
@@ -50,7 +93,7 @@ async function main(): Promise<void> {
       ...(surveiId ? { id: surveiId } : {}),
       responses: { some: { ditolakKuotaPada: { not: null } } },
     },
-    select: { id: true, title: true, status: true, _count: { select: { questions: true } } },
+    select: { id: true },
     orderBy: { createdAt: "asc" },
   });
   if (!surveys.length) {
@@ -61,64 +104,69 @@ async function main(): Promise<void> {
   }
 
   let adaTertahanTutup = false;
-  for (const s of surveys) {
-    const jml = s._count.questions;
-    const semua = await prisma.surveyResponse.findMany({
-      where: { surveyId: s.id, ditolakKuotaPada: { not: null } },
-      orderBy: { ditolakKuotaPada: "asc" },
-      select: { id: true, currentStep: true, alasanDitolakKuota: true },
-    });
-    const lengkap = semua.filter((r) => r.currentStep >= jml);
-    const global = semua.filter((r) => r.alasanDitolakKuota === "global").length;
-    const ditutup = semua.filter((r) => r.alasanDitolakKuota === "ditutup").length;
-    // Yang masuk setelah survei ditutup tidak terpulihkan selama surveinya masih ditutup
-    // (pulihkanRespons → "masih-ditutup"), berapa pun targetnya dinaikkan.
-    const tertahanTutup = s.status === "closed" ? lengkap.filter((r) => r.alasanDitolakKuota === "ditutup").length : 0;
-    if (tertahanTutup) adaTertahanTutup = true;
+  for (const { id } of surveys) {
+    const r = await ringkasDitolak(id, filter);
+    if (!r) continue;
+    if (r.tertahanTutup) adaTertahanTutup = true;
 
-    console.log(`\n${s.title}`);
-    console.log(`  id survei            : ${s.id}`);
+    console.log(`\n${r.title}`);
+    console.log(`  id survei            : ${r.surveyId}`);
+    if (filter)
+      console.log(
+        `  Provinsi             : ${r.perProvinsi.map((p) => p.nama).join(", ") || "(tidak ada yang ditolak)"}`,
+      );
     console.log(
-      `  Ditolak              : ${semua.length} (${global} batas global, ${semua.length - global - ditutup} batas provinsi, ` +
-        `${ditutup} masuk setelah survei ditutup)`,
+      `  Ditolak              : ${angka(r.ditolak)} (${angka(r.batasGlobal)} batas global, ${angka(r.batasProvinsi)} batas provinsi, ` +
+        `${angka(r.masukSetelahDitutup)} masuk setelah survei ditutup)`,
     );
-    console.log(`  Jawaban lengkap      : ${lengkap.length - tertahanTutup} — bisa dipulihkan`);
-    if (tertahanTutup)
-      console.log(`  Setelah ditutup      : ${tertahanTutup} — buka lagi surveinya dulu untuk memulihkan`);
-    console.log(`  Dihentikan di tengah : ${semua.length - lengkap.length} — tidak bisa dipulihkan`);
+    console.log(`  Jawaban lengkap      : ${angka(r.bisaDipulihkan)} — bisa dipulihkan`);
+    console.log(`  Muat kuota sekarang  : ${angka(r.muat)} — sisanya menunggu target dinaikkan`);
+    if (r.sudahDiterima)
+      console.log(
+        `  Sudah mengisi ulang  : ${angka(r.sudahDiterima)} — orangnya sudah diterima, tidak perlu dipulihkan`,
+      );
+    if (r.tertahanTutup)
+      console.log(`  Setelah ditutup      : ${angka(r.tertahanTutup)} — buka lagi surveinya dulu untuk memulihkan`);
+    console.log(`  Dihentikan di tengah : ${angka(r.dihentikan)} — tidak bisa dipulihkan`);
+
+    // Rincian per provinsi hanya untuk satu survei — di ringkasan seluruh survei terlalu panjang.
+    if (surveiId && r.perProvinsi.length) {
+      console.log("\n  Per provinsi (bisa dipulihkan / muat bila provinsi itu saja dipulihkan / kuota terisi):");
+      const lebar = Math.max(...r.perProvinsi.map((p) => p.nama.length));
+      for (const p of r.perProvinsi) {
+        const kuota = p.kodeProvinsi
+          ? typeof p.target === "number"
+            ? `${angka(p.terisi)} dari ${angka(p.target)}`
+            : `${angka(p.terisi)}, tanpa batas`
+          : "-";
+        console.log(
+          `    ${(p.kodeProvinsi ?? "--").padEnd(2)} ${p.nama.padEnd(lebar)}  ${String(p.bisaDipulihkan).padStart(4)} / ${String(p.muat).padStart(4)}  ·  ${kuota}`,
+        );
+      }
+    }
 
     if (!apply) continue;
 
-    let dipulihkan = 0;
-    let masihPenuh = 0;
-    let sudahDiterima = 0;
-    let masihDitutup = 0;
-    for (const r of lengkap) {
-      const hasil = await pulihkanRespons(r.id);
-      if (hasil === "dipulihkan") {
-        dipulihkan++;
-        // Baris yang dipulihkan menyusul ke Google Sheets. Antrean sendiri yang memeriksa
-        // apakah integrasinya aktif.
-        await enqueueSheetSync(r.id);
-      } else if (hasil === "masih-penuh") masihPenuh++;
-      else if (hasil === "sudah-diterima") sudahDiterima++;
-      else if (hasil === "masih-ditutup") masihDitutup++;
-    }
-    console.log(`\n  Dipulihkan           : ${dipulihkan}`);
-    if (masihPenuh)
-      console.log(`  Dilewati, kuota penuh: ${masihPenuh} — naikkan lagi targetnya bila ingin ikut dipulihkan`);
-    if (sudahDiterima)
-      console.log(`  Dilewati, sudah ada  : ${sudahDiterima} — orangnya sudah mengisi ulang dan diterima`);
-    if (masihDitutup)
+    const h = await pulihkanDitolakSurvei(id, filter);
+    console.log(`\n  Dipulihkan           : ${angka(h.dipulihkan)} (dikirim ke antrean Google Sheets)`);
+    for (const p of h.perProvinsi.filter((x) => x.dipulihkan)) console.log(`    ${p.nama}: ${angka(p.dipulihkan)}`);
+    if (h.masihPenuh)
       console.log(
-        `  Dilewati, ditutup    : ${masihDitutup} — masuk setelah survei ditutup; buka lagi surveinya bila ingin ikut dipulihkan`,
+        `  Dilewati, kuota penuh: ${angka(h.masihPenuh)} — naikkan lagi targetnya bila ingin ikut dipulihkan`,
+      );
+    if (h.sudahDiterima)
+      console.log(`  Dilewati, sudah ada  : ${angka(h.sudahDiterima)} — orangnya sudah mengisi ulang dan diterima`);
+    if (h.masihDitutup)
+      console.log(
+        `  Dilewati, ditutup    : ${angka(h.masihDitutup)} — masuk setelah survei ditutup; buka lagi surveinya bila ingin ikut dipulihkan`,
       );
   }
 
   if (!apply) {
     console.log(
       "\nBelum ada yang diubah. Naikkan dulu targetnya di layar Kuota, lalu jalankan lagi dengan" +
-        "\n--survei=<id> --apply untuk memulihkan respons yang lengkap.",
+        "\n--survei=<id> --apply untuk memulihkan respons yang lengkap (tambahkan --provinsi=... untuk" +
+        "\nwilayah tertentu saja). Bisa juga lewat tombol Pulihkan di layar Kuota.",
     );
     if (adaTertahanTutup)
       console.log(

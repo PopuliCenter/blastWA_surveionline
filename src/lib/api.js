@@ -66,6 +66,9 @@ export const api = {
   listSurveys: () => request("/api/surveys"),
   getKuota: (id) => request(`/api/surveys/${id}/kuota`),
   saveKuota: (id, data) => request(`/api/surveys/${id}/kuota`, { method: "PUT", body: data }),
+  // provinsi: daftar kode provinsi ("tanpa" = provinsi tak diketahui); kosong/undefined = semua.
+  pulihkanKuota: (id, provinsi) =>
+    request(`/api/surveys/${id}/kuota/pulihkan`, { method: "POST", body: provinsi?.length ? { provinsi } : {} }),
   createSurvey: (data) => request("/api/surveys", { method: "POST", body: data }),
   updateSurvey: (id, data) => request(`/api/surveys/${id}`, { method: "PUT", body: data }),
   duplicateSurvey: (id) => request(`/api/surveys/${id}/gandakan`, { method: "POST" }),
