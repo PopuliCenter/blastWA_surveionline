@@ -97,9 +97,11 @@ export function labelAsal(
     metode: string | null;
     blastId: string | null;
     iklanId: string | null;
+    // Label kata pemicu yang memulai respons (lib/pemicu.ts); kosong untuk jalur lain.
+    penanda?: string | null;
   },
   modeSurvei: string,
-): { saluran: string; jalurMasuk: string; metode: string; iklanId: string } {
+): { saluran: string; jalurMasuk: string; metode: string; iklanId: string; penanda: string } {
   const jalur = r.jalurMasuk ?? (r.blastId ? "broadcast" : null);
   const metode = r.metode ?? (modeSurvei === "flow" ? "form" : "chatbot");
   return {
@@ -107,5 +109,6 @@ export function labelAsal(
     jalurMasuk: jalur ? (LABEL_JALUR[jalur as JalurMasuk] ?? jalur) : JALUR_TAK_TERCATAT,
     metode: LABEL_METODE[metode as Metode] ?? metode,
     iklanId: r.iklanId ?? "",
+    penanda: r.penanda ?? "",
   };
 }

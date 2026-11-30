@@ -1,0 +1,84 @@
+// ===== Kata pemicu: pencocokan, saluran, dan label penanda — aturan MURNI =====
+//
+// Satu survei bisa disebar lewat beberapa jalan sekaligus — postingan Instagram ber-QR, poster,
+// grup WhatsApp — masing-masing dengan kata pemicunya sendiri. Label penanda per kata pemicu
+// membuat asal tiap responden terbaca di respons, ekspor, dan Google Sheets ("QR post Instagram"),
+// sehingga jumlah dan mutu responden per jalan bisa dibandingkan.
+//
+// Survei juga bisa dibatasi ke satu saluran (saluranSurvei). Kata pemicu yang datang dari saluran
+// lain tidak dijawab sama sekali: tim yang ingin semua responden masuk lewat WhatsApp tidak mau
+// DM Instagram ikut memulai survei, dan sebaliknya.
+
+import type { Saluran } from "./saluranKontak.js";
+import { looksLikeQuestion, matchesTriggerInSentence } from "./surveyLogic.js";
+
+export const SALURAN_SURVEI = ["semua", "whatsapp", "instagram"] as const;
+export type SaluranSurvei = (typeof SALURAN_SURVEI)[number];
+
+// Nilai tak dikenal dibaca "semua" — lebih aman tetap menjawab daripada diam-diam tidak ke siapa pun.
+export function saluranSurveiBoleh(saluranSurvei: unknown, saluran: Saluran): boolean {
+  return saluranSurvei !== "whatsapp" && saluranSurvei !== "instagram" ? true : saluranSurvei === saluran;
+}
+
+export const kunciPemicu = (kata: string): string => kata.trim().toLowerCase();
+
+// Label untuk satu kata pemicu, dari Survey.labelPemicu. Kosong = tidak ada.
+export function labelPemicu(peta: unknown, kata: string): string | null {
+  if (!peta || typeof peta !== "object") return null;
+  const v = (peta as Record<string, unknown>)[kunciPemicu(kata)];
+  return typeof v === "string" && v.trim() ? v.trim() : null;
+}
+
+// Label yang masih relevan saja: kunci yang kata pemicunya sudah dihapus dibuang, label kosong
+// dibuang, dan panjangnya dibatasi (kolom ekspor/Sheets, bukan catatan panjang).
+export function rapikanLabelPemicu(peta: unknown, kata: readonly string[]): Record<string, string> {
+  const hasil: Record<string, string> = {};
+  for (const k of kata) {
+    const l = labelPemicu(peta, k);
+    if (l) hasil[kunciPemicu(k)] = l.slice(0, 80);
+  }
+  return hasil;
+}
+
+type SurveiPemicu = { triggerKeywords?: string[] | null };
+
+// Survei mana — dan kata pemicu mana — yang cocok dengan teks masuk. Aturannya sama untuk survei
+// aktif maupun yang sudah ditutup:
+//   1. pesan PERSIS sama dengan kata pemicu → selalu cocok;
+//   2. pertanyaan TENTANG survei ("cara isi survei?") bukan perintah memulainya → tidak cocok;
+//   3. kata pemicu sebagai frasa utuh di kalimat pendek ("saya mau isi survei").
+// Survei diperiksa sesuai urutan daftarnya; yang pertama cocok menang.
+export function cocokkanPemicu<S extends SurveiPemicu>(
+  teks: string,
+  surveys: readonly S[],
+): { survey: S; kata: string } | null {
+  const t = teks.trim().toLowerCase();
+  if (!t) return null;
+  const kata = (s: S) => (s.triggerKeywords ?? []).filter((k) => kunciPemicu(k));
+  for (const s of surveys) {
+    const k = kata(s).find((x) => kunciPemicu(x) === t);
+    if (k) return { survey: s, kata: k };
+  }
+  if (looksLikeQuestion(t)) return null;
+  for (const s of surveys) {
+    const k = kata(s).find((x) => matchesTriggerInSentence(t, kunciPemicu(x)));
+    if (k) return { survey: s, kata: k };
+  }
+  return null;
+}
+
+// Seperti cocokkanPemicu, tetapi memisahkan survei yang boleh diikuti dari saluran ini. Survei
+// yang boleh didahulukan: kata pemicu yang sama dipakai dua survei (WhatsApp saja dan Instagram
+// saja) memulai survei milik saluran pengirimnya. Bila hanya survei saluran lain yang cocok,
+// hasilnya "diam" — pesannya tidak dijawab sama sekali.
+export function cocokkanPemicuSaluran<S extends SurveiPemicu & { saluranSurvei?: unknown }>(
+  teks: string,
+  surveys: readonly S[],
+  saluran: Saluran,
+): { survey: S; kata: string } | { diam: true } | null {
+  const boleh = surveys.filter((s) => saluranSurveiBoleh(s.saluranSurvei, saluran));
+  const cocok = cocokkanPemicu(teks, boleh);
+  if (cocok) return cocok;
+  const lain = surveys.filter((s) => !saluranSurveiBoleh(s.saluranSurvei, saluran));
+  return cocokkanPemicu(teks, lain) ? { diam: true } : null;
+}

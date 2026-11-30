@@ -201,6 +201,8 @@ export function buildResponseRows(survey, semuaRespons, opts = {}) {
     "Jalur Masuk",
     "Metode",
     "ID Iklan",
+    // Label kata pemicu yang memulai respons (mis. "QR post Instagram"); kosong untuk jalur lain.
+    "Penanda",
     // "@username" kontak Instagram: kolom Nomor-nya hanya "ig:<ID>" yang tak terbaca manusia.
     // Kosong untuk WhatsApp dan untuk kontak IG yang profilnya belum terbaca.
     "Username IG",
@@ -228,6 +230,7 @@ export function buildResponseRows(survey, semuaRespons, opts = {}) {
       clean(r.jalurMasuk ?? ""),
       clean(r.metode ?? ""),
       clean(r.iklanId ?? ""),
+      clean(r.penanda ?? ""),
       clean(labelUsername(r.igUsername)),
       // Angka, bukan teks: supaya bisa langsung disortir dan dirata-ratakan di spreadsheet.
       menit === null ? "" : bulatkanMenit(menit),

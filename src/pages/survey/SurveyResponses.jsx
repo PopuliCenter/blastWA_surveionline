@@ -39,8 +39,15 @@ const STATUS_TABS = [
 const lokasiBeda = (r) => !ditolakKuota(r) && r.statusLokasi === "tidak-sesuai";
 // Asal responden, mis. "Iklan • Form" atau "Instagram • Kata pemicu • Chatbot". Saluran hanya
 // disebut bila bukan WhatsApp: menuliskan saluran bawaan di setiap baris hanya memenuhi layar.
+// Penanda (label kata pemicu) ikut di belakang jalurnya: "Kata pemicu (QR post Instagram)".
 const asalRingkas = (r) =>
-  [r.saluran && r.saluran !== "WhatsApp" ? r.saluran : null, r.jalurMasuk, r.metode].filter(Boolean).join(" • ");
+  [
+    r.saluran && r.saluran !== "WhatsApp" ? r.saluran : null,
+    r.penanda ? `${r.jalurMasuk} (${r.penanda})` : r.jalurMasuk,
+    r.metode,
+  ]
+    .filter(Boolean)
+    .join(" • ");
 
 // Cocokkan kata kunci ke nama, nomor, atau nilai atribut kontak.
 function matches(r, q) {
@@ -55,6 +62,7 @@ function matches(r, q) {
     labelNomor(r.phone, r.igUsername),
     r.saluran,
     r.jalurMasuk,
+    r.penanda,
     r.metode,
     ...Object.values(r.attributes || {}),
   ]

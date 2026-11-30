@@ -8,6 +8,7 @@ import { galatAturanDurasi, menitDari } from "../lib/asesmenDurasi.js";
 import { buildSurveyFlow } from "../lib/flowJson.js";
 import { PROVINSI } from "../lib/wilayah.js";
 import { SALURAN_PERTANYAAN, pertanyaanBerlaku } from "../lib/saluranPertanyaan.js";
+import { SALURAN_SURVEI, rapikanLabelPemicu } from "../lib/pemicu.js";
 import { ALASAN_DITUTUP, DIHITUNG_KE_KUOTA } from "../services/kuotaSurvei.js";
 import { TANPA_PROVINSI, pulihkanDitolakSurvei, ringkasDitolak } from "../services/pulihKuota.js";
 
@@ -81,6 +82,10 @@ export const surveySchema = z.object({
   triggerEnabled: z.boolean().default(false),
   oncePerContact: z.boolean().default(false),
   triggerKeywords: z.array(z.string().min(1)).max(50).default([]),
+  // Label penanda per kata pemicu (lib/pemicu.ts), kunci = kata pemicu huruf kecil.
+  labelPemicu: z.record(z.string(), z.string().max(80)).optional(),
+  // Saluran yang boleh memulai survei ini; kata pemicu dari saluran lain tidak dijawab.
+  saluranSurvei: z.enum(SALURAN_SURVEI).optional(),
   mode: z.enum(["chat", "flow"]).default("chat"),
   flowId: z.string().optional().nullable(),
   flowCta: z.string().optional().nullable(),
@@ -126,10 +131,21 @@ export const surveySchema = z.object({
 });
 
 // Kolom Json di Prisma tidak menerima null polos: "kembali ke bawaan" ditulis sebagai DbNull.
-function dataSurvei<T extends { aturanDurasi?: unknown }>(data: T) {
-  const { aturanDurasi, ...lain } = data;
-  if (aturanDurasi === undefined) return lain;
-  return { ...lain, aturanDurasi: aturanDurasi === null ? Prisma.DbNull : (aturanDurasi as Prisma.InputJsonValue) };
+function dataSurvei<T extends { aturanDurasi?: unknown; labelPemicu?: Record<string, string>; triggerKeywords?: string[] }>(
+  data: T,
+) {
+  const { aturanDurasi, labelPemicu, ...lain } = data;
+  // Label hanya untuk kata pemicu yang masih ada di daftar: label kata yang sudah dihapus dibuang.
+  const label =
+    labelPemicu === undefined
+      ? {}
+      : { labelPemicu: rapikanLabelPemicu(labelPemicu, lain.triggerKeywords ?? Object.keys(labelPemicu)) };
+  if (aturanDurasi === undefined) return { ...lain, ...label };
+  return {
+    ...lain,
+    ...label,
+    aturanDurasi: aturanDurasi === null ? Prisma.DbNull : (aturanDurasi as Prisma.InputJsonValue),
+  };
 }
 
 // Dua penjaga yang dulu tidak perlu, dan menjadi perlu sejak survei serta pertanyaan bisa

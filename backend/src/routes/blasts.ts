@@ -58,6 +58,20 @@ export async function blastRoutes(app: FastifyInstance): Promise<void> {
       .safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
 
+    // Blast selalu lewat WhatsApp. Survei "Instagram saja" tidak dimulai dari balasan WhatsApp,
+    // jadi blast untuknya hanya menghabiskan biaya pesan tanpa satu responden pun.
+    if (parsed.data.surveyId) {
+      const s = await prisma.survey.findUnique({
+        where: { id: parsed.data.surveyId },
+        select: { saluranSurvei: true },
+      });
+      if (s?.saluranSurvei === "instagram")
+        return reply.code(400).send({
+          error:
+            "Survei ini diatur 'Instagram saja', sehingga balasan WhatsApp tidak memulainya. Ubah pengaturan saluran survei atau pilih survei lain.",
+        });
+    }
+
     try {
       const blast = await createBlast(parsed.data);
       return reply.code(201).send(blast);

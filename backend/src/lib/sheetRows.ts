@@ -87,7 +87,9 @@ export const JUDUL_LOKASI = ["Provinsi Lokasi", "Status Lokasi"] as const;
 // Asal responden (lib/jalurRespons.ts), paling akhir dan untuk semua survei — alasan yang
 // sama: tab yang sudah berisi data mendapat judulnya di kanan, tanpa menggeser apa pun, dan
 // baris lamanya sekadar kosong di kolom-kolom ini.
-export const JUDUL_ASAL = ["Saluran", "Jalur Masuk", "Metode", "ID Iklan"] as const;
+// "Penanda" (label kata pemicu, lib/pemicu.ts) menyusul paling belakang di kelompok ini — tab
+// lama mendapat judulnya di ujung kanan, dan nilainya ditaruh menurut judul.
+export const JUDUL_ASAL = ["Saluran", "Jalur Masuk", "Metode", "ID Iklan", "Penanda"] as const;
 
 // Username Instagram ("@username"), paling akhir dan untuk semua survei — alasan yang sama
 // dengan JUDUL_ASAL: tab lama mendapat judulnya di kanan tanpa menggeser apa pun. Kolom
@@ -132,7 +134,7 @@ export function sheetRow(input: {
   // [Provinsi Lokasi, Status Lokasi] — hanya bila header-nya memuat JUDUL_LOKASI.
   lokasi?: readonly [string, string];
   // Selaras dengan JUDUL_ASAL; lihat labelAsal di lib/jalurRespons.ts.
-  asal?: { saluran: string; jalurMasuk: string; metode: string; iklanId: string };
+  asal?: { saluran: string; jalurMasuk: string; metode: string; iklanId: string; penanda?: string };
   // Contact.igUsername, disimpan tanpa "@".
   igUsername?: string | null;
 }): (string | number)[] {
@@ -162,6 +164,7 @@ export function sheetRow(input: {
     input.asal?.jalurMasuk ?? "",
     input.asal?.metode ?? "",
     input.asal?.iklanId ?? "",
+    input.asal?.penanda ?? "",
     input.igUsername ? `@${input.igUsername}` : "",
   ];
 }

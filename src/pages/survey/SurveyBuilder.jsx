@@ -33,6 +33,7 @@ import { AturanDurasiEditor } from "./AturanDurasiEditor";
 import { galatAturanDurasi } from "../../lib/exportSurvey";
 import { gandakanPertanyaan, hapusPertanyaan, geserPertanyaan, teksGanda } from "./daftarPertanyaan";
 import { FlowJsonModal } from "./FlowJsonModal";
+import { promptDialog } from "../../lib/confirm";
 
 // Panel pengaturan di kolom samping.
 function Panel({ title, note, children }) {
@@ -74,6 +75,11 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
   const [triggerEnabled, setTriggerEnabled] = useState(survey?.triggerEnabled ?? false);
   const [oncePerContact, setOncePerContact] = useState(survey?.oncePerContact ?? false);
   const [triggerKeywords, setTriggerKeywords] = useState(survey?.triggerKeywords || []);
+  // Label penanda per kata pemicu (kunci = kata huruf kecil) — tercatat di setiap respons yang
+  // dimulai lewat kata itu, dan tampil di Respons, Excel, dan Google Sheets.
+  const [labelPemicu, setLabelPemicu] = useState(survey?.labelPemicu || {});
+  // Saluran yang boleh memulai survei ini; kata pemicu dari saluran lain tidak dijawab.
+  const [saluranSurvei, setSaluranSurvei] = useState(survey?.saluranSurvei || "semua");
   const [kwInput, setKwInput] = useState("");
   const [mode, setMode] = useState(survey?.mode || "chat");
   const [flowId, setFlowId] = useState(survey?.flowId || "");
@@ -170,6 +176,8 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
       triggerEnabled,
       oncePerContact,
       triggerKeywords,
+      labelPemicu,
+      saluranSurvei,
       mode,
       flowId,
       flowCta,
@@ -195,6 +203,8 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
       triggerEnabled,
       oncePerContact,
       triggerKeywords,
+      labelPemicu,
+      saluranSurvei,
       mode,
       flowId,
       flowCta,
@@ -223,9 +233,12 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
     onClose();
   };
 
+  // Satu kata pemicu per Enter (atau per baris saat menempel daftar). Koma TIDAK memisahkan:
+  // kalimat bawaan tautan wa.me — "Halo, saya ingin mengisi survei…" — berisi koma, dan dulu
+  // terpecah menjadi "Halo" yang lalu memulai survei pada setiap sapaan.
   const addKeywords = (raw) => {
     const parts = raw
-      .split(/[\n,]/)
+      .split(/\n/)
       .map((s) => s.trim())
       .filter(Boolean);
     if (!parts.length) return;
@@ -234,7 +247,27 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
     setTriggerKeywords(merged);
     setKwInput("");
   };
-  const removeKeyword = (kw) => setTriggerKeywords(triggerKeywords.filter((k) => k !== kw));
+  const removeKeyword = (kw) => {
+    setTriggerKeywords(triggerKeywords.filter((k) => k !== kw));
+    const sisa = { ...labelPemicu };
+    delete sisa[kw.trim().toLowerCase()];
+    setLabelPemicu(sisa);
+  };
+  const ubahLabel = async (kw) => {
+    const kunci = kw.trim().toLowerCase();
+    const baru = await promptDialog({
+      title: "Label penanda",
+      label: `Label untuk kata pemicu "${kw}"`,
+      value: labelPemicu[kunci] || "",
+      placeholder: "cth: QR post Instagram",
+      confirmText: "Simpan label",
+    });
+    if (baru === null) return;
+    const sisa = { ...labelPemicu };
+    if (baru.trim()) sisa[kunci] = baru.trim().slice(0, 80);
+    else delete sisa[kunci];
+    setLabelPemicu(sisa);
+  };
 
   const addQuestion = () => {
     if (!c.text.trim()) return;
@@ -302,6 +335,8 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
         triggerEnabled,
         oncePerContact,
         triggerKeywords,
+        labelPemicu,
+        saluranSurvei,
         mode,
         flowId: mode === "flow" ? flowId.trim() : null,
         flowCta: mode === "flow" ? flowCta.trim() || "Isi Survei" : null,
@@ -733,6 +768,23 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
               </div>
               <Toggle checked={triggerEnabled} onChange={setTriggerEnabled} label="" />
             </div>
+            <div style={{ marginTop: 12 }}>
+              <Select
+                label="Bisa diikuti lewat"
+                value={saluranSurvei}
+                onChange={(e) => setSaluranSurvei(e.target.value)}
+                options={[
+                  { value: "semua", label: "Semua saluran (WhatsApp & DM Instagram)" },
+                  { value: "whatsapp", label: "WhatsApp saja — DM Instagram didiamkan" },
+                  { value: "instagram", label: "DM Instagram saja — WhatsApp didiamkan" },
+                ]}
+                hint={
+                  saluranSurvei === "semua"
+                    ? "Kata pemicu dari WhatsApp maupun DM Instagram memulai survei."
+                    : "Kata pemicu dari saluran lain tidak dibalas sama sekali (pesannya tetap tercatat di Pesan Masuk), dan Agen AI tidak menawarkan survei ini di sana."
+                }
+              />
+            </div>
             {triggerEnabled ? (
               <div style={{ marginTop: 12 }}>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginBottom: 8 }}>
@@ -752,6 +804,24 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
                       }}
                     >
                       {kw}
+                      {labelPemicu[kw.trim().toLowerCase()] ? (
+                        <span style={{ fontWeight: 500, opacity: 0.8 }}>· {labelPemicu[kw.trim().toLowerCase()]}</span>
+                      ) : null}
+                      <button
+                        onClick={() => ubahLabel(kw)}
+                        aria-label={`Label penanda ${kw}`}
+                        title="Beri label penanda (mis. QR post Instagram)"
+                        style={{
+                          border: "none",
+                          background: "transparent",
+                          cursor: "pointer",
+                          color: theme.primary,
+                          display: "flex",
+                          padding: 0,
+                        }}
+                      >
+                        <Icon name="edit" size={13} />
+                      </button>
                       <button
                         onClick={() => removeKeyword(kw)}
                         aria-label={`Hapus kata kunci ${kw}`}
@@ -777,13 +847,13 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
                   value={kwInput}
                   onChange={(e) => setKwInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === ",") {
+                    if (e.key === "Enter") {
                       e.preventDefault();
                       addKeywords(kwInput);
                     }
                   }}
                   onBlur={() => addKeywords(kwInput)}
-                  placeholder="cth: isi survey, survei"
+                  placeholder="cth: isi survei"
                   aria-label="Kata kunci pemicu"
                   style={{
                     width: "100%",
@@ -797,7 +867,10 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
                   }}
                 />
                 <div style={{ fontSize: 11.5, color: theme.textMuted, marginTop: 5, lineHeight: 1.5 }}>
-                  Pisahkan dengan koma atau Enter. Survei harus berstatus <strong>Aktif</strong> agar pemicu berfungsi.
+                  Tekan Enter untuk menambah satu kata pemicu — boleh berisi koma, mis. kalimat bawaan tautan wa.me.
+                  Klik ikon pensil untuk memberi <strong>label penanda</strong> (mis. &ldquo;QR post Instagram&rdquo;):
+                  label itu tercatat di setiap respons yang dimulai lewat kata tersebut dan tampil di Respons, Excel,
+                  dan Google Sheets. Survei harus berstatus <strong>Aktif</strong> agar pemicu berfungsi.
                 </div>
               </div>
             ) : null}

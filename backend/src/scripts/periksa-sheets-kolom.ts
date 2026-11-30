@@ -130,6 +130,7 @@ async function main(): Promise<void> {
       ...PILIH_LOKASI,
       saluran: true,
       jalurMasuk: true,
+      penanda: true,
       metode: true,
       blastId: true,
       iklanId: true,

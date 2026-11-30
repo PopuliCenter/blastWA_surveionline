@@ -77,6 +77,7 @@ describe("sheetHeader & sheetRow", () => {
       "Jalur Masuk",
       "Metode",
       "ID Iklan",
+      "Penanda",
       "Username IG",
     ]);
   });
@@ -106,6 +107,7 @@ describe("sheetHeader & sheetRow", () => {
       5,
       "Normal",
       "5 menit",
+      "",
       "",
       "",
       "",
@@ -305,7 +307,7 @@ describe("kolom Lama Pengisian (Sheets)", () => {
       questions: [],
       answers: [],
     });
-    expect(row.slice(-8, -5)).toEqual([1.9, "Terlalu cepat", "1 menit 54 detik"]);
+    expect(row.slice(-9, -6)).toEqual([1.9, "Terlalu cepat", "1 menit 54 detik"]);
   });
 });
 
@@ -326,6 +328,7 @@ describe("susunBarisSheet — kolom buntut ditaruh menurut judulnya", () => {
     "Kata pemicu",
     "Form",
     "",
+    "QR post",
     "@budi.ig",
   ];
   const awal = ["Nomor", "Nama", "Sumber Kontak", "Mulai", "Selesai", "Umur?"];
@@ -370,8 +373,8 @@ describe("kolom lokasi (Sheets)", () => {
   };
 
   it("paling belakang, setelah asesmen waktu — hanya bila diminta", () => {
-    expect(sheetHeader(questions).slice(-8)).toEqual([...TRAILING_HEADER, ...JUDUL_ASAL, JUDUL_USERNAME_IG]);
-    expect(sheetHeader(questions, { lokasi: true }).slice(-10)).toEqual([
+    expect(sheetHeader(questions).slice(-9)).toEqual([...TRAILING_HEADER, ...JUDUL_ASAL, JUDUL_USERNAME_IG]);
+    expect(sheetHeader(questions, { lokasi: true }).slice(-11)).toEqual([
       ...TRAILING_HEADER,
       ...JUDUL_LOKASI,
       ...JUDUL_ASAL,
@@ -379,7 +382,7 @@ describe("kolom lokasi (Sheets)", () => {
     ]);
     const baris = sheetRow({ ...dasar, lokasi: ["DKI Jakarta", "Beda provinsi"] });
     expect(baris).toHaveLength(sheetHeader(questions, { lokasi: true }).length);
-    expect(baris.slice(-7, -5)).toEqual(["DKI Jakarta", "Beda provinsi"]);
+    expect(baris.slice(-8, -6)).toEqual(["DKI Jakarta", "Beda provinsi"]);
     expect(sheetRow(dasar)).toHaveLength(sheetHeader(questions).length);
   });
 
@@ -433,16 +436,16 @@ describe("kolom asal responden (Sheets)", () => {
     completedAt: new Date("2026-10-01T03:05:00Z"),
     questions,
     answers: [],
-    asal: { saluran: "WhatsApp", jalurMasuk: "Iklan", metode: "Form", iklanId: "A1" },
+    asal: { saluran: "WhatsApp", jalurMasuk: "Iklan", metode: "Form", iklanId: "A1", penanda: "QR post" },
   };
-  const nilaiAsal = ["WhatsApp", "Iklan", "Form", "A1"];
+  const nilaiAsal = ["WhatsApp", "Iklan", "Form", "A1", "QR post"];
 
   it("paling akhir, sejajar dengan judulnya", () => {
     const baris = sheetRow({ ...dasar, lokasi: ["Bali", "Sesuai"] });
     const judul = sheetHeader(questions, { lokasi: true });
     expect(baris).toHaveLength(judul.length);
-    expect(baris.slice(-5, -1)).toEqual(nilaiAsal);
-    expect(judul.slice(-5, -1)).toEqual([...JUDUL_ASAL]);
+    expect(baris.slice(-6, -1)).toEqual(nilaiAsal);
+    expect(judul.slice(-6, -1)).toEqual([...JUDUL_ASAL]);
   });
 
   it("tab yang sudah punya kolom lokasi: asal ikut terisi menurut judul, lokasi tidak bergeser", () => {
@@ -476,7 +479,7 @@ describe("kolom Username IG (Sheets)", () => {
     for (const lokasi of [false, true]) {
       const judul = sheetHeader(questions, { lokasi });
       expect(judul.at(-1)).toBe(JUDUL_USERNAME_IG);
-      expect(judul.at(-2)).toBe("ID Iklan");
+      expect(judul.at(-2)).toBe("Penanda");
       const baris = sheetRow({ ...dasar, igUsername: "siti.ig", ...(lokasi ? { lokasi: ["Bali", "Sesuai"] } : {}) });
       expect(baris).toHaveLength(judul.length);
       expect(baris.at(-1)).toBe("@siti.ig");

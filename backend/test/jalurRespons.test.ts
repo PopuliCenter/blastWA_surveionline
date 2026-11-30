@@ -93,7 +93,11 @@ describe("labelAsal", () => {
       jalurMasuk: "Iklan",
       metode: "Form",
       iklanId: "A1",
+      penanda: "",
     });
+    expect(labelAsal({ ...dasar, jalurMasuk: "kata-pemicu", penanda: "QR post Instagram" }, "chat").penanda).toBe(
+      "QR post Instagram",
+    );
     expect(labelAsal({ ...dasar, jalurMasuk: "kata-pemicu", metode: "chatbot" }, "flow").jalurMasuk).toBe(
       "Kata pemicu",
     );

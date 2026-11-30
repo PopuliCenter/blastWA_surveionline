@@ -6,6 +6,8 @@ import { decideAiReply, AI_QUOTA_WINDOW_MS, AI_QUOTA_REACHED_REPLY } from "../li
 import { logError } from "../lib/errorLog.js";
 import { buildContactFacts, samarkanNomor } from "../lib/aiContext.js";
 import { ALASAN_DITUTUP, statusKuotaSurveiAktif } from "./kuotaSurvei.js";
+import { saluranSurveiBoleh } from "../lib/pemicu.js";
+import { saluranDari } from "../lib/saluranKontak.js";
 
 // Mencari balasan otomatis untuk pesan masuk yang TIDAK terkait survei.
 // Urutan: aturan Auto Reply (cocok kata kunci) → Agen AI (bila aktif).
@@ -95,21 +97,29 @@ export async function findAutoResponse(
 
   // Fakta keadaan pengirim (sudah mengisi survei atau belum) disisipkan ke system
   // prompt. Tanpa ini AI menebak dan mengarang proses yang tidak ada.
-  const aktif = await prisma.survey.findMany({
-    where: { status: "active" },
-    select: {
-      title: true,
-      triggerKeywords: true,
-      triggerEnabled: true,
-      oncePerContact: true,
-      // Yang ditolak kuota ikut diambil, tapi dibedakan: "sudah mengisi" dan "ditolak
-      // karena kuota penuh" adalah dua cerita yang berbeda bagi orangnya.
-      responses: {
-        where: { contactId, completedAt: { not: null } },
-        select: { ditolakKuotaPada: true, alasanDitolakKuota: true },
+  const [kontak, semuaAktif] = await Promise.all([
+    prisma.contact.findUnique({ where: { id: contactId }, select: { phone: true } }),
+    prisma.survey.findMany({
+      where: { status: "active" },
+      select: {
+        saluranSurvei: true,
+        title: true,
+        triggerKeywords: true,
+        triggerEnabled: true,
+        oncePerContact: true,
+        // Yang ditolak kuota ikut diambil, tapi dibedakan: "sudah mengisi" dan "ditolak
+        // karena kuota penuh" adalah dua cerita yang berbeda bagi orangnya.
+        responses: {
+          where: { contactId, completedAt: { not: null } },
+          select: { ditolakKuotaPada: true, alasanDitolakKuota: true },
+        },
       },
-    },
-  });
+    }),
+  ]);
+  // Survei yang diatur untuk saluran lain tidak diceritakan sama sekali: kata pemicunya tidak
+  // dijawab dari saluran ini, jadi menyuruh orangnya mengetik kata itu hanya berujung diam.
+  const saluran = saluranDari(kontak?.phone);
+  const aktif = semuaAktif.filter((s) => saluranSurveiBoleh(s.saluranSurvei, saluran));
   const facts = buildContactFacts(
     aktif.map((s) => ({
       title: s.title,

@@ -55,31 +55,37 @@ model User {
 }
 
 model Survey {
-  id              String       @id @default(cuid())
-  title           String
-  description     String?
-  status          SurveyStatus @default(draft)
-  triggerEnabled  Boolean      @default(false) // mulai survei otomatis bila pesan masuk cocok kata kunci
+  id                  String           @id @default(cuid())
+  title               String
+  description         String?
+  status              SurveyStatus     @default(draft)
+  triggerEnabled      Boolean          @default(false) // mulai survei otomatis bila pesan masuk cocok kata kunci
   // true = satu kontak hanya boleh MENYELESAIKAN survei ini sekali (pemicu berikutnya ditolak
   // halus). Penting untuk kualitas data riset. Default false = perilaku lama (boleh berulang).
-  oncePerContact  Boolean      @default(false)
-  triggerKeywords String[]     @default([]) // kata kunci pemicu (mis. "isi survey", "survei")
-  mode            String       @default("chat") // chat (tanya-jawab per pesan) | flow (formulir WhatsApp Flow)
-  flowId          String? // ID Flow terbit di Meta (mode flow)
-  flowCta         String? // label tombol pembuka flow (mis. "Isi Survei")
-  flowPerScreen   Int          @default(4) // mode flow: berapa pertanyaan per layar (multi-layar)
-  privacyUrl      String? // tautan kebijakan privasi (EmbeddedLink di layar pertama flow)
-  bannerUrl       String? // gambar banner di pesan pembuka survei (header pesan Flow / caption di mode chat)
-  closingMessage  String? // kata penutup custom saat survei selesai (kosong = pakai default)
+  oncePerContact      Boolean          @default(false)
+  triggerKeywords     String[]         @default([]) // kata kunci pemicu (mis. "isi survey", "survei")
+  // Label penanda per kata pemicu: { "<kata pemicu, huruf kecil>": "QR post Instagram" }. Dicatat
+  // ke SurveyResponse.penanda saat survei dimulai lewat kata itu (lib/pemicu.ts).
+  labelPemicu         Json             @default("{}")
+  // Saluran yang boleh memulai survei ini: "semua" | "whatsapp" | "instagram". Kata pemicu dari
+  // saluran lain tidak dijawab sama sekali (diam).
+  saluranSurvei       String           @default("semua")
+  mode                String           @default("chat") // chat (tanya-jawab per pesan) | flow (formulir WhatsApp Flow)
+  flowId              String? // ID Flow terbit di Meta (mode flow)
+  flowCta             String? // label tombol pembuka flow (mis. "Isi Survei")
+  flowPerScreen       Int              @default(4) // mode flow: berapa pertanyaan per layar (multi-layar)
+  privacyUrl          String? // tautan kebijakan privasi (EmbeddedLink di layar pertama flow)
+  bannerUrl           String? // gambar banner di pesan pembuka survei (header pesan Flow / caption di mode chat)
+  closingMessage      String? // kata penutup custom saat survei selesai (kosong = pakai default)
   // Pembuka & penutup khusus responden Instagram. Di sana survei selalu berjalan sebagai
   // chatbot, jadi petunjuknya perlu lebih rinci daripada formulir WhatsApp. Kosong = memakai
   // description / closingMessage yang sama dengan WhatsApp.
-  pembukaInstagram String?
-  penutupInstagram String?
+  pembukaInstagram    String?
+  penutupInstagram    String?
   // Batas jumlah responden SELESAI untuk seluruh survei. null = tanpa batas.
   // Begitu tercapai, survei berhenti menerima responden baru — pemicu ditolak halus dan
   // blast melewati sisa penerimanya. Ini pengendali biaya: tiap responden berbiaya pesan.
-  targetResponden Int?
+  targetResponden     Int?
   // Pertanyaan yang jawabannya dipakai sebagai PROVINSI responden, untuk kuota per provinsi.
   //
   // Perlu disimpan karena pertanyaan provinsi tidak selalu bertipe "wilayah": instrumen yang
@@ -89,13 +95,13 @@ model Survey {
   //
   // Diisi otomatis oleh skrip backfill:provinsi, yang menilai tiap pertanyaan dari
   // jawabannya. Pertanyaan bertipe "wilayah" tidak membutuhkannya — ia selalu dikenali.
-  questionProvinsiId String?
+  questionProvinsiId  String?
   // Balasan untuk responden yang datang saat kuota sudah penuh. null = teks umum bawaan.
   //
   // Satu teks untuk SEMUA penolakan kuota, global maupun per provinsi. Pesan lama menyebut
   // nama provinsinya — dan itu membocorkan rancangan sampel ke responden: orang jadi tahu
   // wilayah mana yang masih dicari dan bisa mengaku tinggal di sana.
-  pesanKuotaPenuh String?
+  pesanKuotaPenuh     String?
   // Balasan untuk orang yang mencoba ikut setelah survei DITUTUP (status "closed"): kata
   // pemicunya, balasan blastnya, atau formulir yang terlanjur dibuka. null = teks bawaan.
   pesanSurveiBerakhir String?
@@ -105,24 +111,24 @@ model Survey {
   // tiga menit itu terburu-buru untuk 40 pertanyaan, tapi wajar untuk 8.
   // Bentuk: { batas: [{ sampai: <menit>, label }], selebihnya: <label> }. Lihat
   // lib/asesmenDurasi.ts.
-  aturanDurasi    Json?
+  aturanDurasi        Json?
   // Minta lokasi responden SETELAH ia selesai (pesan dengan tombol "Kirim lokasi"), untuk
   // memastikan ia benar berada di provinsi yang disebutnya dan untuk peta sebaran.
   // Mati secara bawaan: lokasi adalah data pribadi yang butuh persetujuan tersendiri, dan
   // tiap permintaan adalah satu pesan berbayar.
-  mintaLokasi     Boolean      @default(false)
+  mintaLokasi         Boolean          @default(false)
   // Teks permintaan lokasi khusus survei ini; null = teks bawaan (lib/lokasi.ts).
-  pesanMintaLokasi String?
+  pesanMintaLokasi    String?
   // Kirim permintaan lokasi sebagai pesan SENDIRI sesudah kata penutup. Bawaannya digabung
   // dalam satu pesan: dua pesan berarti dua tagihan per responden.
-  lokasiPesanTerpisah Boolean   @default(false)
+  lokasiPesanTerpisah Boolean          @default(false)
   // Balasan setelah lokasi diterima; null = teks bawaan (lib/lokasi.ts).
-  balasanLokasi   String?
-  createdAt       DateTime     @default(now())
-  questions       Question[]
-  blasts          Blast[]
-  responses       SurveyResponse[]
-  kuotaProvinsi   KuotaProvinsi[]
+  balasanLokasi       String?
+  createdAt           DateTime         @default(now())
+  questions           Question[]
+  blasts              Blast[]
+  responses           SurveyResponse[]
+  kuotaProvinsi       KuotaProvinsi[]
 }
 
 // Kuota responden per provinsi untuk satu survei.
@@ -142,17 +148,17 @@ model KuotaProvinsi {
 }
 
 model Question {
-  id       String  @id @default(cuid())
+  id       String   @id @default(cuid())
   surveyId String
-  survey   Survey  @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  survey   Survey   @relation(fields: [surveyId], references: [id], onDelete: Cascade)
   // text | rating | number | choice | multichoice | boolean | consent | date | image | wilayah | phone
   // wilayah = provinsi + kabupaten/kota menurut kode resmi Kepmendagri (lihat lib/wilayah.ts).
   // Di Flow ia jadi dua dropdown bertingkat; di mode chat responden mengetik nama wilayahnya.
   // phone = nomor HP / e-wallet (mis. untuk imbalan), disimpan baku "62…" (lib/phone.ts nomorHpSurvei).
-  type     String  @default("text")
+  type     String   @default("text")
   text     String
-  order    Int     @default(0)
-  required Boolean @default(true)
+  order    Int      @default(0)
+  required Boolean  @default(true)
   // konfig per tipe: rating {min,max}, choice {choices:[...]}; plus saluran: "instagram" |
   // "whatsapp" untuk pertanyaan yang hanya ditanyakan di satu saluran (lib/saluranPertanyaan.ts).
   options  Json?
@@ -270,31 +276,35 @@ model Message {
 }
 
 model SurveyResponse {
-  id          String    @id @default(cuid())
-  surveyId    String
-  survey      Survey    @relation(fields: [surveyId], references: [id], onDelete: Cascade)
-  contactId   String
-  contact     Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
-  blastId     String?
-  blast       Blast?    @relation(fields: [blastId], references: [id], onDelete: SetNull)
+  id                 String    @id @default(cuid())
+  surveyId           String
+  survey             Survey    @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  contactId          String
+  contact            Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  blastId            String?
+  blast              Blast?    @relation(fields: [blastId], references: [id], onDelete: SetNull)
   // Asal responden, dicatat saat dimulai (lib/jalurRespons.ts). jalurMasuk: broadcast |
   // kata-pemicu | iklan; metode: form | chatbot. null = respons dari sebelum fitur ini ada.
-  saluran     String    @default("whatsapp")
-  jalurMasuk  String?
-  metode      String?
-  iklanId     String?
-  iklanJudul  String?
-  currentStep Int       @default(0) // indeks pertanyaan berikutnya (untuk alur chat)
-  startedAt   DateTime  @default(now())
-  completedAt DateTime?
+  saluran            String    @default("whatsapp")
+  jalurMasuk         String?
+  metode             String?
+  iklanId            String?
+  iklanJudul         String?
+  // Kata pemicu yang memulai respons ini (apa adanya dari daftar survei) dan labelnya saat itu
+  // — label dicatat, bukan dihitung ulang, supaya mengubah label kelak tidak mengubah riwayat.
+  kataPemicu         String?
+  penanda            String?
+  currentStep        Int       @default(0) // indeks pertanyaan berikutnya (untuk alur chat)
+  startedAt          DateTime  @default(now())
+  completedAt        DateTime?
   // Sudah tertulis ke Google Sheets. Penjaga idempoten worker sheets sekaligus dasar
   // backfill (completedAt terisi + sheetSyncedAt kosong = belum terdorong).
-  sheetSyncedAt DateTime?
+  sheetSyncedAt      DateTime?
   // Provinsi responden, 2 digit kode resmi. Distempel saat diketahui — dari atribut kontak
   // hasil impor bila ada, atau dari jawaban pertanyaan wilayah. Disimpan di sini, bukan
   // dihitung ulang dari jawaban, supaya penghitungan kuota cukup satu groupBy dan tidak
   // bergantung pada format nilai jawaban.
-  kodeProvinsi  String?
+  kodeProvinsi       String?
   // true = responden menolak pada pertanyaan bertipe consent, sehingga surveinya berhenti
   // di situ. Responsnya tetap "selesai", tapi TIDAK mengandung data — karena itu tidak
   // dihitung ke kuota. Klien membayar untuk data, bukan untuk penolakan.
@@ -302,7 +312,7 @@ model SurveyResponse {
   // Disimpan sebagai penanda, bukan dihitung ulang dari tabel Answer: pemeriksaan kuota
   // berjalan pada SETIAP pesan masuk dan SETIAP pengiriman blast, jadi harus murah.
   // Menelusuri jawaban tiap kali berarti subkueri ke 139 ribu baris jawaban per pemeriksaan.
-  consentDitolak Boolean @default(false)
+  consentDitolak     Boolean   @default(false)
   // Terisi = kuotanya sudah penuh ketika respons ini hendak dihitung, sehingga ditolak
   // sistem. Bedanya dengan consentDitolak: di sana RESPONDEN yang menolak, di sini SISTEM.
   //
@@ -339,7 +349,7 @@ model SurveyResponse {
   // Provinsi menurut lokasi (kode Kepmendagri). null = belum dibagikan, titiknya di luar
   // batas provinsi mana pun (mis. di laut), atau data batas provinsi belum terpasang.
   kodeProvinsiLokasi String?
-  answers       Answer[]
+  answers            Answer[]
 
   @@index([contactId])
   @@index([surveyId, kodeProvinsi]) // untuk menghitung kuota per provinsi
@@ -388,18 +398,18 @@ model BotConfig {
 }
 
 model AiConfig {
-  id           String   @id // singleton: "default"
-  enabled      Boolean  @default(false)
-  provider     String   @default("anthropic") // anthropic | openai | gemini | custom
-  model        String   @default("claude-haiku-4-5-20251001")
-  baseUrl      String? // untuk provider custom (OpenAI-compatible)
-  systemPrompt String   @default("Anda asisten layanan pelanggan via WhatsApp. Jawab singkat, ramah, dan jelas dalam Bahasa Indonesia.")
-  apiKey       String? // terenkripsi (AES-256-GCM)
+  id               String  @id // singleton: "default"
+  enabled          Boolean @default(false)
+  provider         String  @default("anthropic") // anthropic | openai | gemini | custom
+  model            String  @default("claude-haiku-4-5-20251001")
+  baseUrl          String? // untuk provider custom (OpenAI-compatible)
+  systemPrompt     String  @default("Anda asisten layanan pelanggan via WhatsApp. Jawab singkat, ramah, dan jelas dalam Bahasa Indonesia.")
+  apiKey           String? // terenkripsi (AES-256-GCM)
   // Pembatas biaya & waktu. Balasan WhatsApp memang harus pendek, jadi batas ketat
   // di sini menghemat token tanpa mengurangi kegunaan.
-  maxTokens        Int      @default(300) // panjang maksimal satu balasan AI
-  historyLimit     Int      @default(6) // jumlah pesan terakhir yang dikirim sebagai konteks
-  maxRepliesPerDay Int      @default(5) // kuota balasan AI per kontak per 24 jam; 0 = tanpa batas
+  maxTokens        Int     @default(300) // panjang maksimal satu balasan AI
+  historyLimit     Int     @default(6) // jumlah pesan terakhir yang dikirim sebagai konteks
+  maxRepliesPerDay Int     @default(5) // kuota balasan AI per kontak per 24 jam; 0 = tanpa batas
 
   // Mati otomatis saat kuota seluruh survei terpenuhi. Tiap balasan AI adalah pesan
   // berbayar, dan setelah kuota penuh ia tidak lagi membawa responden baru.
@@ -412,17 +422,17 @@ model AiConfig {
   // mematikan sekali, dan TIDAK dipulihkan saat operator menyalakan manual — itulah yang
   // membuat "nyalakan manual" benar-benar bertahan, bukan mati lagi pada pesan berikutnya.
   // Pulih sendiri hanya ketika kuota kembali longgar, siap untuk episode berikutnya.
-  izinOffOtomatis Boolean @default(true)
+  izinOffOtomatis Boolean   @default(true)
 
-  updatedAt        DateTime @updatedAt
+  updatedAt DateTime @updatedAt
 }
 
 // Integrasi Google Sheets: tiap respons survei selesai didorong worker jadi satu baris
 // di spreadsheet tim (satu tab per survei) — tanpa ekspor manual. Lihat services/sheetPush.ts.
 model SheetConfig {
-  id            String  @id // singleton: "default"
-  enabled       Boolean @default(false)
-  spreadsheetId String?
+  id                 String   @id // singleton: "default"
+  enabled            Boolean  @default(false)
+  spreadsheetId      String?
   // Kunci service account Google (JSON utuh), terenkripsi AES-256-GCM.
   // Spreadsheet harus di-share ke client_email service account sebagai Editor.
   serviceAccountJson String?
@@ -462,20 +472,20 @@ model MessageTemplate {
   // ===== Cermin status ASLI di Meta (diisi oleh /api/templates/sync) =====
   // Sumber kebenaran untuk "boleh dipakai broadcast atau tidak". Dibedakan dari `status`
   // di atas yang hanya label lokal & bisa menyesatkan (mis. "approved" padahal belum diajukan).
-  metaStatus     String? // APPROVED | PENDING | IN_REVIEW | REJECTED | PAUSED | DISABLED. null = TIDAK ada di Meta
-  metaQuality    String? // GREEN | YELLOW | RED | UNKNOWN (quality rating Meta)
-  metaCategory   String? // kategori menurut Meta (bisa berbeda — Meta kadang mengklasifikasi ulang)
-  metaButtons    String[] @default([]) // TIPE tombol menurut Meta, urut indeks: QUICK_REPLY | URL | PHONE_NUMBER | FLOW
-  metaBodyParams Int? // jumlah variabel {{n}} di BODY menurut Meta. Jumlah parameter saat kirim wajib sama persis.
+  metaStatus       String? // APPROVED | PENDING | IN_REVIEW | REJECTED | PAUSED | DISABLED. null = TIDAK ada di Meta
+  metaQuality      String? // GREEN | YELLOW | RED | UNKNOWN (quality rating Meta)
+  metaCategory     String? // kategori menurut Meta (bisa berbeda — Meta kadang mengklasifikasi ulang)
+  metaButtons      String[]  @default([]) // TIPE tombol menurut Meta, urut indeks: QUICK_REPLY | URL | PHONE_NUMBER | FLOW
+  metaBodyParams   Int? // jumlah variabel {{n}} di BODY menurut Meta. Jumlah parameter saat kirim wajib sama persis.
   metaHeaderFormat String? // format header MENURUT META: text | image | document | video (null = tanpa header).
   // Sumber kebenaran saat blast: parameter header yang dikirim WAJIB cocok dengan ini,
   // kalau tidak Meta menolak (#132012 "Parameter format does not match format in the created template").
-  metaId         String? // id template di Meta
-  metaReason     String? // rejected_reason bila ditolak
-  metaSyncedAt   DateTime? // kapan terakhir dicocokkan ke Meta. null = belum pernah disinkron
+  metaId           String? // id template di Meta
+  metaReason       String? // rejected_reason bila ditolak
+  metaSyncedAt     DateTime? // kapan terakhir dicocokkan ke Meta. null = belum pernah disinkron
 
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 // Kebijakan pengiriman (anti-banned): batas harian + jitter antar pesan (warm-up).
@@ -516,24 +526,24 @@ model OptOutNumber {
 // setahun dan formatnya tidak stabil; mengetik ulang empat angka jauh lebih murah daripada
 // menebak-nebak dari sumber yang berubah.
 model TarifWa {
-  id             String   @id @default(cuid())
-  berlakuSejak   DateTime // tarif ini dipakai untuk pesan yang dikirim pada/sesudah tanggal ini
-  mataUang       String   @default("IDR")
-  marketing      Float
-  utility        Float
-  authentication Float
-  service        Float
+  id                    String   @id @default(cuid())
+  berlakuSejak          DateTime // tarif ini dipakai untuk pesan yang dikirim pada/sesudah tanggal ini
+  mataUang              String   @default("IDR")
+  marketing             Float
+  utility               Float
+  authentication        Float
+  service               Float
   // Jatah pesan service gratis per NOMOR per BULAN kalender, tidak diakumulasi.
   // Bawaan 0 = SELURUH pesan service ditagih. Jatah ini milik bulan, bukan milik satu
   // survei; kalau dalam sebulan ada dua-tiga survei, membebankannya ke salah satu survei
   // bersifat sewenang-wenang. Isi angkanya hanya bila memang ingin dipotong.
-  gratisServicePerBulan Int   @default(0)
+  gratisServicePerBulan Int      @default(0)
   // pajakPersen = angka yang DITULIS di invoice. pajakEfektifPersen = angka yang benar-benar
   // DIKALIKAN. Keduanya berbeda di Indonesia: PPN 12% dikenakan atas dasar pengenaan pajak
   // 11/12 nilai, sehingga efektifnya 11% — persis seperti invoice Meta, yang menulis
   // "Tax (12%)" lalu menagih 11% dan menandainya dengan tanda bintang. Menyamakan keduanya
   // membuat invoice ke klien tidak cocok dengan invoice Meta yang direkonsiliasi.
-  pajakPersen           Float @default(0)
+  pajakPersen           Float    @default(0)
   pajakEfektifPersen    Float? // null = sama dengan pajakPersen
   catatan               String?
   createdAt             DateTime @default(now())

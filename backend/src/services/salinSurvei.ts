@@ -70,6 +70,10 @@ export async function gandakanSurvei(id: string) {
           oncePerContact: asli.oncePerContact,
           triggerEnabled: false,
           triggerKeywords: [],
+          // Kata pemicu tidak ikut disalin (dua survei aktif berebut kata yang sama), jadi labelnya
+          // juga tidak. Pembatasan saluran ikut: itu bagian dari rancangan survei.
+          labelPemicu: {},
+          saluranSurvei: asli.saluranSurvei,
           targetResponden: asli.targetResponden,
           questions: {
             create: asli.questions.map((q, i) => ({

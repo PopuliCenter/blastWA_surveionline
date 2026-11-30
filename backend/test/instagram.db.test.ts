@@ -779,4 +779,54 @@ describe.skipIf(!URL_UJI)("survei lewat DM Instagram", () => {
       expect(terkirim.at(-1)!.text).toBe("Penutup imbalan");
     });
   });
+  describe("saluran survei & penanda kata pemicu", () => {
+    it("survei 'WhatsApp saja': kata pemicu lewat DM Instagram didiamkan total", async () => {
+      const { s, kata } = await survei({ mode: "chat" });
+      await prisma.survey.update({ where: { id: s.id }, data: { saluranSurvei: "whatsapp" } });
+      const igsid = igsidBaru();
+
+      await kirim("instagram", igsid, kata);
+
+      // Tidak dimulai, dan tidak ada balasan apa pun — termasuk balasan bawaan Instagram.
+      expect(await prisma.surveyResponse.count({ where: { surveyId: s.id } })).toBe(0);
+      expect(terkirim).toHaveLength(0);
+      // Pesannya tetap tercatat di kotak masuk.
+      const kontak = await prisma.contact.findUniqueOrThrow({ where: { phone: `ig:${igsid}` } });
+      expect(await prisma.message.count({ where: { contactId: kontak.id, direction: "in" } })).toBe(1);
+    });
+
+    it("survei 'Instagram saja': kata pemicu lewat WhatsApp didiamkan", async () => {
+      const { s, kata } = await survei({ mode: "chat" });
+      await prisma.survey.update({ where: { id: s.id }, data: { saluranSurvei: "instagram" } });
+      await kirim("meta", nomorBaru(), kata);
+      expect(await prisma.surveyResponse.count({ where: { surveyId: s.id } })).toBe(0);
+      expect(terkirim).toHaveLength(0);
+    });
+
+    it("kalimat bawaan QR memulai survei di WhatsApp dan mencatat label penandanya", async () => {
+      const { s } = await survei({ mode: "chat" });
+      await prisma.survey.update({
+        where: { id: s.id },
+        data: {
+          saluranSurvei: "whatsapp",
+          triggerKeywords: ["isi survei uji", "Survei WA dari Instagram"],
+          labelPemicu: { "survei wa dari instagram": "QR post Instagram" },
+        },
+      });
+      await kirim("meta", nomorBaru(), "Halo, saya ingin mengisi survei WA dari Instagram");
+      expect(await respons(s.id)).toMatchObject({
+        saluran: "whatsapp",
+        jalurMasuk: "kata-pemicu",
+        kataPemicu: "Survei WA dari Instagram",
+        penanda: "QR post Instagram",
+      });
+      expect(terkirim.at(-1)!.text).toContain("Nama Anda?");
+    });
+
+    it("kata pemicu tanpa label: penandanya kata pemicu itu sendiri", async () => {
+      const { s, kata } = await survei({ mode: "chat" });
+      await kirim("meta", nomorBaru(), kata);
+      expect(await respons(s.id)).toMatchObject({ kataPemicu: kata, penanda: kata });
+    });
+  });
 });
