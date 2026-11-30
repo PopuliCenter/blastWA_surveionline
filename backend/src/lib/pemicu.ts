@@ -11,6 +11,7 @@
 
 import type { Saluran } from "./saluranKontak.js";
 import { looksLikeQuestion, matchesTriggerInSentence } from "./surveyLogic.js";
+import { normalizeMessage } from "./optOut.js";
 
 export const SALURAN_SURVEI = ["semua", "whatsapp", "instagram"] as const;
 export type SaluranSurvei = (typeof SALURAN_SURVEI)[number];
@@ -47,7 +48,13 @@ type SurveiPemicu = { triggerKeywords?: string[] | null };
 //   1. pesan PERSIS sama dengan kata pemicu → selalu cocok;
 //   2. pertanyaan TENTANG survei ("cara isi survei?") bukan perintah memulainya → tidak cocok;
 //   3. kata pemicu sebagai frasa utuh di kalimat pendek ("saya mau isi survei").
-// Survei diperiksa sesuai urutan daftarnya; yang pertama cocok menang.
+// Di langkah 3, satu pesan bisa memuat beberapa kata pemicu sekaligus: kalimat bawaan QR "Halo,
+// saya ingin mengisi survei WA dari Instagram" memuat "survei" DAN "survei WA dari Instagram".
+// Kata pemicu yang TERMUAT UTUH di kata pemicu lain yang juga cocok ("survei" di dalam "survei WA
+// dari Instagram") dikalahkan oleh yang memuatnya — supaya penanda QR tidak tertelan kata pemicu
+// umum. Selain itu urutan tetap yang menentukan (urutan survei, lalu urutan kata di daftar),
+// sama seperti dulu: "pilkada" dan "isi survei" tidak saling memuat, jadi panjangnya tidak
+// berarti apa-apa — dan survei ditutup yang TERBARU tetap didahulukan.
 export function cocokkanPemicu<S extends SurveiPemicu>(
   teks: string,
   surveys: readonly S[],
@@ -60,11 +67,13 @@ export function cocokkanPemicu<S extends SurveiPemicu>(
     if (k) return { survey: s, kata: k };
   }
   if (looksLikeQuestion(t)) return null;
-  for (const s of surveys) {
-    const k = kata(s).find((x) => matchesTriggerInSentence(t, kunciPemicu(x)));
-    if (k) return { survey: s, kata: k };
-  }
-  return null;
+  const cocok: { survey: S; kata: string; frasa: string }[] = [];
+  for (const s of surveys)
+    for (const k of kata(s))
+      if (matchesTriggerInSentence(t, kunciPemicu(k))) cocok.push({ survey: s, kata: k, frasa: normalizeMessage(k) });
+  const termuat = (a: string, b: string) => a !== b && ` ${b} `.includes(` ${a} `);
+  const pilih = cocok.find((c) => !cocok.some((lain) => termuat(c.frasa, lain.frasa)));
+  return pilih ? { survey: pilih.survey, kata: pilih.kata } : null;
 }
 
 // Seperti cocokkanPemicu, tetapi memisahkan survei yang boleh diikuti dari saluran ini. Survei

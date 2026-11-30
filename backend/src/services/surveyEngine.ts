@@ -691,8 +691,11 @@ async function sudahPernahDiterima(surveyId: string, contactId: string): Promise
 // survei yang diatur untuk saluran lain yang cocok.
 async function findTriggeredSurvey(text: string, saluran: Saluran) {
   if (!text.trim()) return null;
+  // Diurutkan pasti (yang terlama dulu): bila dua survei aktif memakai kata pemicu yang tidak
+  // saling memuat, urutan inilah yang menentukan — tanpa orderBy, Postgres bebas mengubahnya.
   const surveys = await prisma.survey.findMany({
     where: { triggerEnabled: true, status: "active" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     include: { questions: { orderBy: { order: "asc" } } },
   });
   return cocokkanPemicuSaluran(text, surveys, saluran);

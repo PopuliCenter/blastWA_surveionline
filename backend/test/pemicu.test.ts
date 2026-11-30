@@ -19,6 +19,37 @@ describe("cocokkanPemicu — kata pemicu yang cocok ikut dikembalikan", () => {
     });
   });
 
+  it("kata pemicu umum yang lebih dulu di daftar TIDAK menelan kata pemicu QR yang memuatnya", () => {
+    // Kejadian nyata: daftar ["isi", "survei", …, "survei WA dari Instagram"] → penandanya "survei".
+    const QR = "Halo, saya ingin mengisi survei WA dari Instagram";
+    const daftar = [s("a", ["isi", "survei", "survei WA dari Instagram"])];
+    expect(cocokkanPemicu(QR, daftar)?.kata).toBe("survei WA dari Instagram");
+    // Lintas survei pun: kata yang memuat kata survei lain menang.
+    const dua = [s("umum", ["survei"]), s("qr", ["survei WA dari Instagram"])];
+    expect(cocokkanPemicu(QR, dua)?.survey.id).toBe("qr");
+    // Pesan biasa tetap memakai kata pemicu umumnya.
+    expect(cocokkanPemicu("saya mau ikut survei", daftar)?.kata).toBe("survei");
+  });
+
+  it("kata yang tidak saling memuat: urutan lama yang menentukan, bukan panjangnya", () => {
+    // Survei khas "pilkada" di depan tidak boleh kalah oleh kata umum "isi survei" survei lain.
+    const dua = [s("pilkada", ["pilkada"]), s("umum", ["isi survei"])];
+    expect(cocokkanPemicu("isi survei pilkada", dua)?.survey.id).toBe("pilkada");
+    // Dalam satu survei: penanda khas yang sengaja ditaruh paling depan tetap dipakai.
+    expect(cocokkanPemicu("isi survei pilkada", [s("a", ["pilkada", "isi survei"])])?.kata).toBe("pilkada");
+    expect(cocokkanPemicu("isi survei ig", [s("a", ["ig", "survei"])])?.kata).toBe("ig");
+    // Kode pendek di QR survei lain ("UMKM") tidak kalah oleh kata umum yang lebih panjang hurufnya.
+    const umkm = [s("umkm", ["umkm"]), s("umum", ["isi", "survei"])];
+    expect(cocokkanPemicu("Halo, saya ingin mengisi survei UMKM", umkm)?.survey.id).toBe("umkm");
+    // Tanda hubung tidak membuat kata terhitung lebih "khas".
+    expect(cocokkanPemicu("mau e-survei pilkada", [s("p", ["pilkada"]), s("e", ["e-survei"])])?.survey.id).toBe("p");
+  });
+
+  it("survei ditutup: yang terbaru (paling depan) tetap didahulukan bila kata pemicunya tidak saling memuat", () => {
+    const tutup = [s("baru", ["isi survei"]), s("lama", ["survei pilkada"])];
+    expect(cocokkanPemicu("saya mau isi survei pilkada", tutup)?.survey.id).toBe("baru");
+  });
+
   it("persis sama → cocok; pertanyaan tentang survei → tidak", () => {
     expect(cocokkanPemicu("ISI SURVEI", survei)?.kata).toBe("isi survei");
     expect(cocokkanPemicu("cara isi survei gimana?", survei)).toBeNull();
