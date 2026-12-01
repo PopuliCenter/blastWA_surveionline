@@ -190,6 +190,44 @@ describe.skipIf(!URL_UJI)("survei yang sudah ditutup", () => {
     expect(await prisma.surveyResponse.count({ where: { surveyId: s.id } })).toBe(0);
   });
 
+  it("survei lain sedang berjalan: kata pemicu survei lama TIDAK dibalas 'sudah berakhir', tapi dijawab seperti pesan biasa", async () => {
+    // Laporan lapangan: "halo" dibalas "Survei ini sudah berakhir" padahal survei Desember sedang
+    // berjalan — survei lama yang sudah ditutup memakai sapaan sebagai kata pemicu.
+    const { kata } = await survei({ status: "closed", pesan: "Survei lama sudah selesai." });
+    await survei({ status: "active" });
+    const hp = nomorBaru();
+    await kirim(hp, kata);
+    expect(teksKe(hp)).toEqual(["Jawaban AI"]);
+    expect(panggilanAi).toEqual([kata]);
+  });
+
+  it("survei lain sedang berjalan: balasan atas blast survei lama TIDAK dibalas 'sudah berakhir'", async () => {
+    const { s } = await survei({ status: "closed" });
+    await survei({ status: "active" });
+    const hp = nomorBaru();
+    const kontak = await prisma.contact.create({ data: { phone: hp } });
+    const b = await prisma.blast.create({
+      data: {
+        vendor: "meta",
+        surveyId: s.id,
+        recipients: { create: { contactId: kontak.id, vendor: "meta", status: "sent" } },
+      },
+    });
+    blastDibuat.push(b.id);
+    await kirim(hp, "halo");
+    expect(teksKe(hp)).toEqual(["Jawaban AI"]);
+    expect(await prisma.surveyResponse.count({ where: { surveyId: s.id } })).toBe(0);
+  });
+
+  it("survei yang berjalan hanya untuk saluran LAIN tidak menghalangi pesan 'sudah berakhir'", async () => {
+    const { kata } = await survei({ status: "closed", pesan: "Survei lama sudah selesai." });
+    const { s: igSaja } = await survei({ status: "active" });
+    await prisma.survey.update({ where: { id: igSaja.id }, data: { saluranSurvei: "instagram" } });
+    const hp = nomorBaru();
+    await kirim(hp, kata);
+    expect(teksKe(hp)).toEqual(["Survei lama sudah selesai."]);
+  });
+
   it("survei chat ditutup saat responden masih mengisi: dihentikan, jawabannya disimpan tapi tidak dihitung", async () => {
     const { s, kata } = await survei({ status: "active" });
     const hp = nomorBaru();
@@ -235,6 +273,60 @@ describe.skipIf(!URL_UJI)("survei yang sudah ditutup", () => {
     await prisma.survey.update({ where: { id: s.id }, data: { status: "active" } });
     expect(await K.pulihkanRespons(r.id)).toBe("dipulihkan");
     await prisma.survey.update({ where: { id: s.id }, data: { status: "closed" } });
+  });
+
+  describe("ajakan ke survei terbaru", () => {
+    // Laporan lapangan: formulir November baru dikirim 1 Desember → "survei sudah berakhir", tanpa
+    // diberi tahu bahwa survei Desember sedang berjalan.
+    async function formulirLamaDikirim(hp: string) {
+      const { s, kata } = await survei({ status: "active", mode: "flow", pesan: "Survei November sudah berakhir." });
+      await kirim(hp, kata);
+      const token = terkirim.find((t) => t.to === hp)?.flow;
+      await prisma.survey.update({ where: { id: s.id }, data: { status: "closed" } });
+      terkirim.length = 0;
+      return {
+        s,
+        kirimLagi: () =>
+          kirimFormulir(hp, {
+            flow_token: token,
+            [`q_${s.questions[0]!.id}`]: "Siti",
+            [`q_${s.questions[1]!.id}`]: "Setuju",
+          }),
+      };
+    }
+
+    it("formulir survei lama yang dikirim saat survei baru berjalan: kabar berakhir + ajakan ke survei baru", async () => {
+      const hp = nomorBaru();
+      const lama = await formulirLamaDikirim(hp);
+      const baru = await survei({ status: "active" });
+      await prisma.survey.update({
+        where: { id: baru.s.id },
+        data: { triggerKeywords: ["halo", "survei WA dari Instagram", "isi survey", baru.kata] },
+      });
+      await lama.kirimLagi();
+      // Kata pemicu yang disebut: memuat "survei/survey" dan paling pendek — bukan sapaan, dan
+      // bukan kata khas QR (orangnya akan tercatat berpenanda QR).
+      expect(teksKe(hp)).toEqual([
+        `Survei November sudah berakhir.
+
+${engine.teksAjakanSurvei("isi survey")}`,
+      ]);
+    });
+
+    it("tidak mengajak ke survei yang kuotanya penuh, atau yang 'sekali saja' dan sudah ia isi", async () => {
+      const hp = nomorBaru();
+      const lama = await formulirLamaDikirim(hp);
+      const penuh = await survei({ status: "active" });
+      await prisma.survey.update({ where: { id: penuh.s.id }, data: { targetResponden: 0 } });
+      const sudah = await survei({ status: "active" });
+      const kontak = await prisma.contact.findUniqueOrThrow({ where: { phone: hp } });
+      await prisma.survey.update({ where: { id: sudah.s.id }, data: { oncePerContact: true } });
+      await prisma.surveyResponse.create({
+        data: { surveyId: sudah.s.id, contactId: kontak.id, completedAt: new Date(), currentStep: 2 },
+      });
+      await lama.kirimLagi();
+      expect(teksKe(hp)).toEqual(["Survei November sudah berakhir."]);
+    });
   });
 
   it("kata pemicu survei lama yang ditutup tidak menyerobot balasan atas blast survei yang masih aktif", async () => {
@@ -298,7 +390,12 @@ describe.skipIf(!URL_UJI)("survei yang sudah ditutup", () => {
     terkirim.length = 0;
 
     await kirim(hp, kata);
-    expect(teksKe(hp)).toEqual(["Survei formulir sudah berakhir."]);
+    // Disusul ajakan ke survei lain yang sedang berjalan.
+    expect(teksKe(hp)).toEqual([
+      `Survei formulir sudah berakhir.
+
+${engine.teksAjakanSurvei(lain.kata)}`,
+    ]);
     expect(panggilanAi).toEqual([]);
     await prisma.survey.update({ where: { id: lain.s.id }, data: { status: "closed" } });
   });

@@ -485,11 +485,21 @@ async function handleMessage(ev: NormalizedInbound): Promise<void> {
         await startSurvey(survei, contact.id, phone, ev.vendor, { blast: { id: recipient.blastId, pada: blastPada } });
         return;
       }
-      if (survei.status === "closed") {
+      // Blast survei yang sudah DITUTUP: "survei sudah berakhir" hanya bila tidak ada survei lain
+      // yang bisa diikuti, atau orangnya masih punya pengisian belum selesai di survei itu. Selain
+      // itu (survei baru sudah berjalan), balasan atas blast lama — sering
+      // sekadar "halo" — dijawab seperti pesan biasa oleh Auto Reply / Agen AI, yang tahu survei
+      // aktif dan kata pemicunya. Kabar "sudah berakhir" di situ membuat orang mengira tidak ada
+      // survei sama sekali (laporan lapangan: "halo" dibalas survei berakhir, padahal survei
+      // Desember sedang berjalan).
+      if (
+        survei.status === "closed" &&
+        (!(await adaSurveiUntukSaluran(saluranDari(phone))) || (await masihMengisi(contact.id, survei.id)))
+      ) {
         await balasSurveiBerakhir(ev.vendor, phone, contact.id, survei.id, survei.pesanSurveiBerakhir);
         return;
       }
-      // Draf: belum dimulai — biarkan jatuh ke Auto Reply / Agen AI.
+      // Draf, atau ditutup sementara survei lain berjalan — jatuh ke Auto Reply / Agen AI.
     }
     // Sengaja TIDAK return: pesan diteruskan ke Auto Reply / Agen AI. Dulu di sini
     // dibalas "jawaban Anda sudah kami terima" lalu berhenti, sehingga kontak yang
@@ -505,12 +515,23 @@ async function handleMessage(ev: NormalizedInbound): Promise<void> {
   // boleh menyerobot balasan atas blast survei yang masih berjalan. Dan pesan yang memuat
   // kata berhenti ("stop survei") dilewatkan ke 3b — permintaan berhenti harus tercatat,
   // bukan dijawab "survei sudah berakhir".
+  //
+  // Selama survei LAIN bisa diikuti dari saluran ini, kabar "sudah berakhir" hanya untuk orang
+  // yang masih punya pengisian BELUM SELESAI di survei lama itu — ia perlu tahu formulirnya tak
+  // lagi berlaku. Selain itu kata pemicu survei lama — sering kata umum seperti "halo" atau
+  // "isi" — dijawab Auto Reply / Agen AI yang tahu survei aktif, bukan dikabari "sudah berakhir"
+  // seolah tidak ada survei sama sekali (laporan lapangan: "halo" dibalas survei berakhir,
+  // padahal survei Desember sedang berjalan).
   if (!isOptOutMessage(ev.text ?? "")) {
     const berakhir = await findSurveiBerakhir(ev.text ?? "", saluranDari(phone));
-    if (berakhir && "diam" in berakhir) return;
     if (berakhir) {
-      await balasSurveiBerakhir(ev.vendor, phone, contact.id, berakhir.id, berakhir.pesanSurveiBerakhir);
-      return;
+      const lainBerjalan = await adaSurveiUntukSaluran(saluranDari(phone));
+      if ("diam" in berakhir) {
+        if (!lainBerjalan) return;
+      } else if (!lainBerjalan || (await masihMengisi(contact.id, berakhir.id))) {
+        await balasSurveiBerakhir(ev.vendor, phone, contact.id, berakhir.id, berakhir.pesanSurveiBerakhir);
+        return;
+      }
     }
   }
 
@@ -699,6 +720,30 @@ async function findTriggeredSurvey(text: string, saluran: Saluran) {
     include: { questions: { orderBy: { order: "asc" } } },
   });
   return cocokkanPemicuSaluran(text, surveys, saluran);
+}
+
+// Ada survei AKTIF yang bisa dimulai dari saluran ini lewat kata pemicu? Kuota tidak diperiksa:
+// survei yang kuotanya penuh tetap "berjalan", dan Agen AI-lah yang menjelaskannya.
+async function adaSurveiUntukSaluran(saluran: Saluran): Promise<boolean> {
+  const n = await prisma.survey.count({
+    where: {
+      status: "active",
+      triggerEnabled: true,
+      triggerKeywords: { isEmpty: false },
+      saluranSurvei: { in: ["semua", saluran] },
+    },
+  });
+  return n > 0;
+}
+
+// Kontak ini masih punya pengisian yang belum selesai di survei itu (mis. formulir yang belum
+// dikirim saat surveinya ditutup)?
+async function masihMengisi(contactId: string, surveyId: string): Promise<boolean> {
+  const r = await prisma.surveyResponse.findFirst({
+    where: { contactId, surveyId, completedAt: null },
+    select: { id: true },
+  });
+  return Boolean(r);
 }
 
 // Kata pemicu yang memulai respons, dan labelnya saat ini (kosong = kata pemicunya sendiri).
@@ -1558,7 +1603,54 @@ async function kirimPesanBerakhir(
   surveyId: string,
   teksSurvei: string | null | undefined,
 ): Promise<void> {
-  await reply(vendor, phone, pesanSurveiBerakhir(teksSurvei), contactId, "survey", { berakhirSurveyId: surveyId });
+  // Bila ada survei lain yang bisa diikuti, kabar "sudah berakhir" disusul ajakan ke survei itu —
+  // mis. formulir November yang baru dikirim saat survei Desember berjalan. Tanpa ajakan, orang
+  // yang jelas bersedia mengisi berhenti di kabar penolakan.
+  const ajakan = await ajakanSurveiTerbaru(contactId, saluranDari(phone), surveyId);
+  const teks = ajakan ? `${pesanSurveiBerakhir(teksSurvei)}\n\n${ajakan}` : pesanSurveiBerakhir(teksSurvei);
+  await reply(vendor, phone, teks, contactId, "survey", { berakhirSurveyId: surveyId });
+}
+
+export const teksAjakanSurvei = (kata: string): string =>
+  `Saat ini kami sedang mengadakan survei baru. Balas *${kata}* untuk ikut.`;
+
+// Ajakan ke survei terbaru yang BENAR-BENAR bisa diikuti orang ini dari salurannya: aktif, bisa
+// dimulai lewat kata pemicu, punya pertanyaan untuk saluran itu, kuota seluruh surveinya belum
+// penuh, dan — untuk survei "sekali saja" — belum pernah ia isi. Mengajak lalu menolak lebih
+// buruk daripada tidak mengajak. null bila tidak ada.
+//
+// Kata yang disebut: kata pemicu yang memuat "survei"/"survey" (lebih mudah dipahami daripada
+// sapaan seperti "halo") dengan kata PALING SEDIKIT — kata khas QR/poster ("survei WA dari
+// Instagram") panjang, dan menyebutnya akan mencatat orang ini dengan penanda QR padahal ia
+// datang dari jalur lain. Seri: urutan di daftar. Tanpa kata seperti itu: kata pemicu pertama.
+async function ajakanSurveiTerbaru(
+  contactId: string,
+  saluran: Saluran,
+  kecualiSurveyId: string,
+): Promise<string | null> {
+  const daftar = await prisma.survey.findMany({
+    where: {
+      id: { not: kecualiSurveyId },
+      status: "active",
+      triggerEnabled: true,
+      triggerKeywords: { isEmpty: false },
+      saluranSurvei: { in: ["semua", saluran] },
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { id: true, triggerKeywords: true, oncePerContact: true, questions: { select: { options: true } } },
+  });
+  for (const s of daftar) {
+    const kata = s.triggerKeywords.map((k) => k.trim()).filter(Boolean);
+    const umum = kata.filter((k) => /surve[iy]/i.test(k));
+    const pilihan = umum.length
+      ? umum.reduce((a, b) => (b.split(/\s+/).length < a.split(/\s+/).length ? b : a))
+      : kata[0];
+    if (!pilihan || !adaPertanyaanBerlaku(s.questions, saluran)) continue;
+    if (s.oncePerContact && (await sudahPernahDiterima(s.id, contactId))) continue;
+    if (!(await bolehMulaiSurvei(s.id, null)).boleh) continue;
+    return teksAjakanSurvei(pilihan);
+  }
+  return null;
 }
 
 // Untuk tindakan yang BERULANG — mengetik kata pemicu lagi, menekan tombol formulir lagi,
