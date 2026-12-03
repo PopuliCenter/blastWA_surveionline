@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Badge, Input, Textarea, Select, Toggle, Notice, theme } from "../../lib/ui";
+import { Button, Badge, Icon, Input, Textarea, Select, Toggle, Notice, theme } from "../../lib/ui";
 import {
   TYPE_LABEL,
   QTYPE_OPTIONS,
@@ -76,6 +76,9 @@ export function QuestionItem({
   onChange,
   onDelete,
   onMove,
+  // Dipanggil saat pegangan seret ditekan (lihat useSeretUrutan). Tanpa ini pegangannya tidak tampil.
+  onSeret,
+  diseret = false,
   onDuplicate,
   // Dipanggil saat formulir sunting dibuka/ditutup — builder menahan "Simpan Survei"
   // selama masih ada formulir yang terbuka, karena isinya belum masuk daftar pertanyaan.
@@ -420,9 +423,43 @@ export function QuestionItem({
         // dipakai ulang React dari mode sunting yang memakai `border` penuh, dan kunci
         // borderTop yang hadir (walau undefined) memicu peringatan bentrok gaya saat beralih.
         ...(startsScreen ? { borderTop: `2px solid ${theme.primary}` } : {}),
+        opacity: diseret ? 0.45 : 1,
       }}
     >
-      <div style={{ fontSize: 13, color: theme.text, minWidth: 0, flex: "1 1 220px" }}>
+      {onSeret ? (
+        <button
+          type="button"
+          title="Seret untuk memindahkan"
+          aria-label={`Seret untuk memindahkan pertanyaan ${index + 1}, atau tekan panah atas/bawah`}
+          onPointerDown={onSeret}
+          onKeyDown={(e) => {
+            const dir = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+            if (!dir) return;
+            e.preventDefault();
+            const el = e.currentTarget;
+            onMove(dir);
+            // Elemen yang dipindah di dalam daftar kehilangan fokus; kembalikan supaya panah bisa diulang.
+            requestAnimationFrame(() => el.focus());
+          }}
+          style={{
+            border: "none",
+            background: "transparent",
+            color: theme.textMuted,
+            cursor: "grab",
+            // Jari di pegangan menyeret, bukan menggulir halaman.
+            touchAction: "none",
+            display: "flex",
+            alignItems: "center",
+            padding: "12px 8px",
+            margin: "-4px -8px -4px -10px",
+            borderRadius: 7,
+            flexShrink: 0,
+          }}
+        >
+          <Icon name="grip" size={18} />
+        </button>
+      ) : null}
+      <div style={{ fontSize: 13, color: theme.text, minWidth: 0, flex: "1 1 200px" }}>
         {startsScreen ? (
           <div style={{ marginBottom: 4 }}>
             <Badge tone="purple">⤵ layar baru{q.options?.screenTitle ? ` — ${q.options.screenTitle}` : ""}</Badge>

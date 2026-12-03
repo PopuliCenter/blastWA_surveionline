@@ -359,6 +359,14 @@ export function Icon({ name, size = 18 }) {
         <path d="M21 15l-5-5L5 21" />
       </svg>
     ),
+    grip: (
+      <svg {...c} strokeWidth={2.6}>
+        {[6, 12, 18].flatMap((y) => [
+          <line key={`a${y}`} x1="9" y1={y} x2="9.01" y2={y} />,
+          <line key={`b${y}`} x1="15" y1={y} x2="15.01" y2={y} />,
+        ])}
+      </svg>
+    ),
     copy: (
       <svg {...c}>
         <rect x="9" y="9" width="12" height="12" rx="2" />

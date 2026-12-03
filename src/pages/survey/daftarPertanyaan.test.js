@@ -3,11 +3,13 @@ import {
   gandakanPertanyaan,
   hapusPertanyaan,
   geserPertanyaan,
+  pindahPertanyaan,
   teksSalinan,
   cabangTakBerlaku,
   teksGanda,
   indeksTujuan,
 } from "./daftarPertanyaan";
+import { celahDari, tujuanCelah } from "./useSeretUrutan";
 
 // Survei kecil dengan percabangan, ditulis supaya tujuan setiap aturan mudah dilacak:
 //   0 Tahu program?   — "Tidak" → 3 (lompati penilaian)
@@ -112,6 +114,45 @@ describe("geserPertanyaan", () => {
   it("menggeser di luar batas tidak mengubah apa pun", () => {
     const awal = survei();
     expect(geserPertanyaan(awal, 0, -1).questions).toBe(awal);
+  });
+});
+
+describe("pindahPertanyaan (diseret)", () => {
+  const urut = (r) => r.questions.map((q) => q.id).join("");
+
+  it("melompat ke bawah dan ke atas; yang di antaranya bergeser satu", () => {
+    expect(urut(pindahPertanyaan(survei(), 1, 4))).toBe("acdeb");
+    expect(urut(pindahPertanyaan(survei(), 4, 0))).toBe("eabcd");
+    expect(urut(pindahPertanyaan(survei(), 0, 1))).toBe("bacde");
+  });
+
+  it("ke mana pun dipindah, setiap aturan tetap menunjuk pertanyaan yang SAMA, dan 'end' utuh", () => {
+    for (let dari = 0; dari < 5; dari++)
+      for (let ke = 0; ke < 5; ke++) {
+        const { questions, dilepas } = pindahPertanyaan(survei(), dari, ke);
+        expect(questions[ke].id, `${dari}→${ke}`).toBe(survei()[dari].id);
+        expect(teksDi(questions, tujuan(questions, "a")), `${dari}→${ke}`).toBe("Usia?");
+        expect(tujuan(questions, "e")).toBe("end");
+        expect(dilepas).toBe(0);
+      }
+  });
+
+  it("tujuan di luar daftar atau tempat yang sama tidak mengubah apa pun", () => {
+    const awal = survei();
+    for (const [a, b] of [
+      [2, 2],
+      [0, 9],
+      [9, 0],
+      [0, -1],
+    ])
+      expect(pindahPertanyaan(awal, a, b).questions).toBe(awal);
+  });
+
+  it("celah tempat jatuh dihitung dari tengah tiap butir", () => {
+    const kotak = [0, 50, 150].map((top, i) => ({ top, height: i === 1 ? 100 : 50 }));
+    expect([-5, 24, 26, 99, 101, 174, 176, 900].map((y) => celahDari(kotak, y))).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
+    // Dilepas tepat di atas atau di bawah dirinya sendiri = tetap di tempat.
+    expect([0, 1, 2, 3].map((c) => tujuanCelah(1, c))).toEqual([0, 1, 1, 2]);
   });
 });
 

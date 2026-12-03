@@ -103,16 +103,24 @@ export function hapusPertanyaan(questions, i) {
   return { questions: hasil, dilepas: lepas.n };
 }
 
-// Tukar pertanyaan ke-i dengan tetangganya (dir = -1 naik, +1 turun).
-export function geserPertanyaan(questions, i, dir) {
-  const j = i + dir;
-  if (j < 0 || j >= questions.length) return { questions, dilepas: 0 };
-  const peta = (g) => (g === i ? j : g === j ? i : g);
+// Pindahkan pertanyaan ke-`dari` sehingga menempati urutan `ke` (dipakai saat diseret). Yang berada di
+// antaranya bergeser satu langkah ke arah sebaliknya; aturan percabangan mengikuti pertanyaan tujuannya.
+export function pindahPertanyaan(questions, dari, ke) {
+  if (dari === ke || !questions[dari] || !questions[ke]) return { questions, dilepas: 0 };
+  const peta = (g) => {
+    if (g === dari) return ke;
+    if (dari < ke && g > dari && g <= ke) return g - 1;
+    if (ke < dari && g >= ke && g < dari) return g + 1;
+    return g;
+  };
   const lepas = { n: 0 };
   const arr = questions.map((q) => petakanCabang(q, peta, lepas));
-  [arr[i], arr[j]] = [arr[j], arr[i]];
+  arr.splice(ke, 0, ...arr.splice(dari, 1));
   return { questions: arr, dilepas: lepas.n };
 }
+
+// Tukar pertanyaan ke-i dengan tetangganya (dir = -1 naik, +1 turun).
+export const geserPertanyaan = (questions, i, dir) => pindahPertanyaan(questions, i, i + dir);
 
 // Aturan percabangan yang TIDAK akan pernah berlaku: tujuannya pertanyaan sebelumnya atau
 // dirinya sendiri (mesin hanya melompat MAJU), atau tujuannya sudah di luar daftar.

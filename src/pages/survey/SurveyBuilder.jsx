@@ -33,7 +33,8 @@ import { AturanDurasiEditor } from "./AturanDurasiEditor";
 import { AturanKonsistensiEditor } from "./AturanKonsistensiEditor";
 import { galatAturanDurasi } from "../../lib/exportSurvey";
 import { galatAturanKonsistensi, lepasPertanyaan, sesuaikanAturan } from "../../lib/aturanKonsistensi";
-import { gandakanPertanyaan, hapusPertanyaan, geserPertanyaan, teksGanda } from "./daftarPertanyaan";
+import { gandakanPertanyaan, hapusPertanyaan, geserPertanyaan, pindahPertanyaan, teksGanda } from "./daftarPertanyaan";
+import { tujuanCelah, useSeretUrutan } from "./useSeretUrutan";
 import { FlowJsonModal } from "./FlowJsonModal";
 import { promptDialog } from "../../lib/confirm";
 
@@ -314,6 +315,10 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
     setQuestions(baru);
     if (dilepas) setCabangDilepas((n) => n + dilepas);
   };
+  const urutan = useSeretUrutan((dari, ke) => terapkan(pindahPertanyaan(questions, dari, ke)));
+  // Nomor tujuan pertanyaan yang sedang diseret; null bila dilepas di sini tidak mengubah apa pun.
+  const tujuanSeret = urutan.seret ? tujuanCelah(urutan.seret.dari, urutan.seret.celah) : null;
+  const garisDi = urutan.seret && tujuanSeret !== urutan.seret.dari ? urutan.seret.celah : -1;
   const gandakan = (i) => {
     const id = `t${Date.now()}-${++nomorSalinan.current}`;
     terapkan(gandakanPertanyaan(questions, i, id));
@@ -441,6 +446,34 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
         </div>
       </div>
 
+      {urutan.seret ? (
+        <div
+          ref={urutan.labelRef}
+          style={{
+            position: "fixed",
+            left: 0,
+            top: 0,
+            zIndex: 60,
+            pointerEvents: "none",
+            maxWidth: 260,
+            padding: "7px 11px",
+            borderRadius: 9,
+            background: theme.primary,
+            color: "#fff",
+            fontSize: 12.5,
+            fontWeight: 600,
+            boxShadow: "0 6px 18px rgba(0,0,0,.28)",
+            transform: "translate(-999px,-999px)",
+          }}
+        >
+          <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {questions[urutan.seret.dari]?.text}
+          </div>
+          <div style={{ fontWeight: 500, opacity: 0.9 }}>
+            {tujuanSeret === urutan.seret.dari ? "Tetap di" : "Pindah ke"} nomor {tujuanSeret + 1}
+          </div>
+        </div>
+      ) : null}
       <Notice>{error}</Notice>
       {info ? <Notice kind="info">{info}</Notice> : null}
       {kembar.length ? (
@@ -517,36 +550,61 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
                 marginBottom: questions.length ? 12 : 0,
               }}
             >
-              <div style={{ fontWeight: 700, fontSize: 14, color: theme.text }}>Pertanyaan</div>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14, color: theme.text }}>Pertanyaan</div>
+                {questions.length > 1 ? (
+                  <div style={{ fontSize: 11.5, color: theme.textMuted, marginTop: 3 }}>
+                    Seret titik-titik di kiri untuk mengubah urutan. Esc untuk batal.
+                  </div>
+                ) : null}
+              </div>
               <Badge tone={questions.length ? "blue" : "default"}>{questions.length} pertanyaan</Badge>
             </div>
             {questions.length ? (
-              <div style={{ display: "grid", gap: 7 }}>
+              <div ref={urutan.daftarRef} style={{ display: "grid", gap: 7 }}>
                 {questions.map((q, i) => (
-                  <QuestionItem
-                    key={q.id || i}
-                    q={q}
-                    index={i}
-                    total={questions.length}
-                    qtypeOptions={qtypeOptions}
-                    allQuestions={questions}
-                    flowMode={mode === "flow"}
-                    sumberProvinsiDitunjuk={Boolean(survey?.questionProvinsiId) && q.id === survey.questionProvinsiId}
-                    mulaiEdit={q.id === salinanBaru}
-                    onSunting={(buka) => tandaiSunting(q.id, buka)}
-                    onChange={(nq) => {
-                      setQuestions(questions.map((x, j) => (j === i ? nq : x)));
-                      setAturanKonsistensi((a) => sesuaikanAturan(a, q, nq));
-                    }}
-                    onDelete={() => {
-                      terapkan(hapusPertanyaan(questions, i));
-                      const lepas = lepasPertanyaan(aturanKonsistensi, q.id);
-                      setAturanKonsistensi(lepas.aturan);
-                      setAturanDilepas((n) => n + lepas.dilepas);
-                    }}
-                    onMove={(dir) => terapkan(geserPertanyaan(questions, i, dir))}
-                    onDuplicate={() => gandakan(i)}
-                  />
+                  <div key={q.id || i} style={{ position: "relative", minWidth: 0 }}>
+                    {garisDi === i || (garisDi === questions.length && i === questions.length - 1) ? (
+                      <div
+                        style={{
+                          position: "absolute",
+                          left: 0,
+                          right: 0,
+                          [garisDi === i ? "top" : "bottom"]: -5,
+                          height: 3,
+                          borderRadius: 3,
+                          background: theme.primary,
+                          zIndex: 1,
+                          pointerEvents: "none",
+                        }}
+                      />
+                    ) : null}
+                    <QuestionItem
+                      q={q}
+                      index={i}
+                      total={questions.length}
+                      qtypeOptions={qtypeOptions}
+                      allQuestions={questions}
+                      flowMode={mode === "flow"}
+                      sumberProvinsiDitunjuk={Boolean(survey?.questionProvinsiId) && q.id === survey.questionProvinsiId}
+                      mulaiEdit={q.id === salinanBaru}
+                      onSunting={(buka) => tandaiSunting(q.id, buka)}
+                      onChange={(nq) => {
+                        setQuestions(questions.map((x, j) => (j === i ? nq : x)));
+                        setAturanKonsistensi((a) => sesuaikanAturan(a, q, nq));
+                      }}
+                      onDelete={() => {
+                        terapkan(hapusPertanyaan(questions, i));
+                        const lepas = lepasPertanyaan(aturanKonsistensi, q.id);
+                        setAturanKonsistensi(lepas.aturan);
+                        setAturanDilepas((n) => n + lepas.dilepas);
+                      }}
+                      onMove={(dir) => terapkan(geserPertanyaan(questions, i, dir))}
+                      onSeret={questions.length > 1 ? (e) => urutan.mulai(e, i) : undefined}
+                      diseret={urutan.seret?.dari === i}
+                      onDuplicate={() => gandakan(i)}
+                    />
+                  </div>
                 ))}
               </div>
             ) : (
