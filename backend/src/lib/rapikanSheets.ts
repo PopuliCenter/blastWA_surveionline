@@ -226,8 +226,8 @@ function rencanaPasanganTab(
       if (teks(b[iNomor]).trim()) hitung.takDitemukan++;
       return;
     }
-    cocok++;
     if (v === null) return;
+    cocok++;
     let berubah = false;
     [iSatu, iDua].forEach((k, n) => {
       if (rumus(b[k]) || teks(b[k]) === v[n]) return;

@@ -28,7 +28,9 @@
 - **Dua mode pengisian:**
   - **Chat bot** — tanya‑jawab per pesan, jalan di mana saja, dengan validasi & *fallback* jawaban di luar pilihan.
   - **WhatsApp Flow** — formulir native 1 layar (completion lebih tinggi); Flow JSON di‑generate otomatis + tangkap balasan via webhook.
-- **Pemicu otomatis (bot)** — survei dimulai sendiri saat pesan masuk cocok kata kunci.
+- **Pemicu otomatis (bot)** — survei dimulai sendiri saat pesan masuk cocok kata kunci (salah eja survei/kuesioner ikut dikenali).
+- **Balasan sapaan** — salam, selamat pagi/siang/sore/malam, hai, halo disapa balik lalu diarahkan sesuai ada‑tidaknya survei (halaman Auto Reply).
+- **Asesmen konsistensi jawaban** — aturan per survei (diusulkan otomatis, disetujui tim) menandai respons yang jawabannya bertentangan.
 
 ### Broadcast
 - Kirim ke **segmen** kontak via **template** (Meta) atau Template ID (Qontak), bisa **dijadwalkan**.
@@ -48,6 +50,7 @@
 ### Laporan
 - **Integrasi otomatis**: data **pembobot (dari impor)** × **jawaban (rekaman chatbot)** digabung per nomor.
 - Distribusi demografi, **tabulasi silang** (pembobot × pertanyaan), **ekspor ramping** Excel/CSV (+ opsi normalisasi HURUF KAPITAL).
+- **Mutu data**: label asesmen durasi dan konsistensi di Excel/Google Sheets; Laporan bisa mengecualikan respons **Tidak konsisten**. Setelah aturan diubah, segarkan baris Google Sheets lama dengan `npm run lengkapi:sheets` (tampilkan rencana) lalu `npm run lengkapi:sheets -- --apply`.
 
 ### Pengaman Anti‑banned
 - **Opt‑out/opt‑in otomatis** (BERHENTI/STOP, MULAI) + pelacakan **consent**.

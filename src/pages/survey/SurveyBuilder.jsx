@@ -32,7 +32,7 @@ import { QuestionItem } from "./QuestionItem";
 import { AturanDurasiEditor } from "./AturanDurasiEditor";
 import { AturanKonsistensiEditor } from "./AturanKonsistensiEditor";
 import { galatAturanDurasi } from "../../lib/exportSurvey";
-import { galatAturanKonsistensi, lepasPertanyaan } from "../../lib/aturanKonsistensi";
+import { galatAturanKonsistensi, lepasPertanyaan, sesuaikanAturan } from "../../lib/aturanKonsistensi";
 import { gandakanPertanyaan, hapusPertanyaan, geserPertanyaan, teksGanda } from "./daftarPertanyaan";
 import { FlowJsonModal } from "./FlowJsonModal";
 import { promptDialog } from "../../lib/confirm";
@@ -534,7 +534,10 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
                     sumberProvinsiDitunjuk={Boolean(survey?.questionProvinsiId) && q.id === survey.questionProvinsiId}
                     mulaiEdit={q.id === salinanBaru}
                     onSunting={(buka) => tandaiSunting(q.id, buka)}
-                    onChange={(nq) => setQuestions(questions.map((x, j) => (j === i ? nq : x)))}
+                    onChange={(nq) => {
+                      setQuestions(questions.map((x, j) => (j === i ? nq : x)));
+                      setAturanKonsistensi((a) => sesuaikanAturan(a, q, nq));
+                    }}
                     onDelete={() => {
                       terapkan(hapusPertanyaan(questions, i));
                       const lepas = lepasPertanyaan(aturanKonsistensi, q.id);

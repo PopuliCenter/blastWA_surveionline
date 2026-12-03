@@ -129,7 +129,10 @@ export function KartuSapaan({ rules }) {
   );
 }
 
-function ModalSapaan({ awal, busy, err, onClose, onSave }) {
+function ModalSapaan({ awal: pengaturan, busy, err, onClose, onSave }) {
+  // Dibekukan saat jendela dibuka: hanya kolom yang DIUBAH di sini yang dikirim, supaya layar yang sudah
+  // lama terbuka tidak mengembalikan teks yang baru disunting operator lain.
+  const [awal] = useState(pengaturan);
   const [f, setF] = useState({ ...awal, tambahan: awal.tambahan.join("\n") });
   const saran = useLoader(useCallback(() => api.saranSapaan(), []));
   const dirty = useDirty(f);
@@ -198,7 +201,12 @@ function ModalSapaan({ awal, busy, err, onClose, onSave }) {
           Batal
         </Button>
         <Button
-          onClick={() => onSave({ ...Object.fromEntries(TEMPLAT.map(([k]) => [k, f[k]])), tambahan: daftar })}
+          onClick={() =>
+            onSave({
+              ...Object.fromEntries(TEMPLAT.filter(([k]) => f[k] !== awal[k]).map(([k]) => [k, f[k]])),
+              ...(daftar.join("\n") !== awal.tambahan.join("\n") ? { tambahan: daftar } : {}),
+            })
+          }
           disabled={busy}
         >
           {busy ? "Menyimpan..." : "Simpan"}

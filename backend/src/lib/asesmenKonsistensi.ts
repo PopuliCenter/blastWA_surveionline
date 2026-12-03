@@ -206,6 +206,18 @@ export function angkaJawaban(v: string): number {
   return m ? Number(m[1]!.replace(",", ".")) : NaN;
 }
 
+// Angka untuk "angka wajar": jawaban ketikan boleh menyebutnya di mana saja ("Umur saya 32 tahun",
+// "Rp 2.500.000"). NaN = tidak memuat angka sama sekali; null = lebih dari satu angka (tanggal,
+// "17 - 25 tahun"), yang tidak bisa dinilai.
+export function angkaTunggal(v: string): number | null {
+  const token = v.match(/\d+(?:[.,]\d+)*/g) ?? [];
+  if (!token.length) return NaN;
+  if (token.length > 1) return null;
+  const t = token[0]!;
+  const n = Number(/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t) ? t.replace(/\./g, "").replace(",", ".") : t.replace(",", "."));
+  return Number.isNaN(n) ? null : n;
+}
+
 function memenuhi(s: SyaratKonsistensi, jawaban: string, tipe: string): boolean | null {
   let cocok: boolean;
   if (s.nilai) {
@@ -225,13 +237,20 @@ function memenuhi(s: SyaratKonsistensi, jawaban: string, tipe: string): boolean 
 function melanggar(
   a: AturanKonsistensi,
   nilai: ReadonlyMap<string, string>,
+  mentah: ReadonlyMap<string, string>,
   pertanyaan: ReadonlyMap<string, Pertanyaan>,
 ): boolean | null {
   const ambil = (id: string) => (pertanyaan.has(id) ? nilai.get(id) : undefined);
   if (a.jenis === "pasangan") {
     const hasil = a.syarat.map((s) => {
       const v = ambil(s.pertanyaan);
-      return v === undefined ? null : memenuhi(s, v, pertanyaan.get(s.pertanyaan)!.type);
+      if (v !== undefined) return memenuhi(s, v, pertanyaan.get(s.pertanyaan)!.type);
+      // "Tidak tahu" yang DIPILIH sebagai syarat ("Tahu program X?" → Tidak tahu) adalah jawaban, bukan
+      // penolakan. Selain yang disebut persis itu, penolakan tetap tidak dinilai.
+      const asli = pertanyaan.has(s.pertanyaan) ? mentah.get(s.pertanyaan) : undefined;
+      return asli !== undefined && s.nilai && !s.bukan && s.nilai.some((n) => samakan(n) === samakan(asli))
+        ? true
+        : null;
     });
     // Satu syarat yang jelas tidak terpenuhi sudah cukup untuk menyatakan bersesuaian.
     if (hasil.includes(false)) return false;
@@ -240,8 +259,12 @@ function melanggar(
   if (a.jenis === "rentang") {
     const v = ambil(a.pertanyaan);
     if (v === undefined) return null;
-    const n = angkaJawaban(v);
-    return Number.isNaN(n) || n < a.min || n > a.maks;
+    const n = angkaTunggal(v);
+    if (n === null) return null;
+    // Hanya jawaban KETIKAN tanpa angka yang janggal; pertanyaan yang tipenya sudah diganti menjadi
+    // pilihan atau tanggal tidak bisa dinilai, dan tidak boleh menandai semua respondennya.
+    const ketikan = ["number", "text"].includes(pertanyaan.get(a.pertanyaan)!.type);
+    return Number.isNaN(n) ? (ketikan ? true : null) : n < a.min || n > a.maks;
   }
   if (a.jenis === "selisih") {
     const [x, y] = a.pertanyaan.map((id) => angkaJawaban(ambil(id) ?? ""));
@@ -283,16 +306,17 @@ export function penilaiKonsistensi(
   const pertanyaan = new Map(questions.map((q) => [q.id, q]));
   return (r) => {
     if (!r.completedAt || r.consentDitolak || r.ditolakKuotaPada) return ["", ""];
-    const nilai = new Map(
+    const mentah = new Map(
       saringJawaban(questions, r.answers)
-        .diterima.filter((j) => j.value.trim() && !menolakMenjawab(j.value))
+        .diterima.filter((j) => j.value.trim())
         .map((j) => [j.questionId, j.value]),
     );
+    const nilai = new Map([...mentah].filter(([, v]) => !menolakMenjawab(v)));
     let dinilai = 0;
     let kuat = 0;
     const catatan: string[] = [];
     for (const a of daftar) {
-      const hasil = melanggar(a, nilai, pertanyaan);
+      const hasil = melanggar(a, nilai, mentah, pertanyaan);
       if (hasil === null) continue;
       dinilai++;
       if (!hasil) continue;

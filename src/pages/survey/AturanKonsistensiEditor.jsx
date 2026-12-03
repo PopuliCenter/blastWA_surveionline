@@ -5,7 +5,10 @@ import {
   MAKS_NAMA_ATURAN,
   aturanKosong,
   galatAturanKonsistensi,
+  pertanyaanAturan,
   pilihanJawaban,
+  pilihanTakTerpakai,
+  samakan,
   saranAturan,
 } from "../../lib/aturanKonsistensi";
 
@@ -28,7 +31,7 @@ const JENIS = {
   },
   rentang: {
     label: "Angka wajar",
-    jelas: "Ditandai bila angkanya di luar batas ini, atau jawabannya bukan angka.",
+    jelas: "Ditandai bila angkanya di luar batas ini, atau jawaban yang diketik tidak memuat angka.",
   },
 };
 const ringkas = (t, n = 70) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
@@ -100,7 +103,10 @@ function SyaratEditor({ s, nomor, questions, onChange, onHapus }) {
   const pilihan = pilihanJawaban(q);
   // Jawaban yang dipilih tetapi sudah tidak ada di daftar pilihan (tulisannya diubah) tetap
   // ditampilkan: kalau disembunyikan, aturannya diam-diam tidak pernah kena.
-  const hilang = pilihan ? (s.nilai || []).filter((n) => !pilihan.some((p) => p.trim() === n.trim())) : [];
+  const kini = (n) => pilihan?.find((p) => samakan(p) === samakan(n))?.trim();
+  const hilang = pilihan ? (s.nilai || []).filter((n) => !kini(n)) : [];
+  // Disamakan dengan ejaan pilihan sekarang: spasi ganda atau huruf besar yang berbeda bukan jawaban lain.
+  const dipilih = [...new Set((s.nilai || []).map((n) => kini(n) ?? n))];
   return (
     <div style={{ borderLeft: `3px solid ${theme.border}`, paddingLeft: 12, marginBottom: 6 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
@@ -134,7 +140,7 @@ function SyaratEditor({ s, nomor, questions, onChange, onHapus }) {
           onChange={(e) => onChange({ ...s, bukan: e.target.value === "bukan" })}
           options={[
             { value: "ya", label: pilihan ? "dijawab salah satu dari" : "bernilai antara" },
-            { value: "bukan", label: pilihan ? "dijawab SELAIN" : "bernilai DI LUAR" },
+            { value: "bukan", label: pilihan ? "dijawab SELAIN (penolakan tidak dihitung)" : "bernilai DI LUAR" },
           ]}
         />
       ) : null}
@@ -144,12 +150,18 @@ function SyaratEditor({ s, nomor, questions, onChange, onHapus }) {
             ...pilihan.map((p) => ({ nilai: p.trim(), label: p })),
             ...hilang.map((p) => ({ nilai: p, label: `${p} — sudah tidak ada di pilihan pertanyaan ini` })),
           ]}
-          dipilih={s.nilai || []}
-          onChange={(nilai) => onChange({ ...s, nilai })}
+          dipilih={dipilih}
+          onChange={(nilai) => onChange({ pertanyaan: s.pertanyaan, bukan: s.bukan, nilai })}
         />
       ) : null}
       {q && !pilihan ? (
-        <BatasAngka min={s.min ?? ""} maks={s.maks ?? ""} onChange={(b) => onChange({ ...s, ...b })} />
+        <BatasAngka
+          min={s.min ?? ""}
+          maks={s.maks ?? ""}
+          onChange={(b) =>
+            onChange({ pertanyaan: s.pertanyaan, bukan: s.bukan, min: s.min ?? "", maks: s.maks ?? "", ...b })
+          }
+        />
       ) : null}
     </div>
   );
@@ -173,6 +185,7 @@ function PilihanSama({ a, questions, onChange }) {
   // Teks yang sedang diketik disimpan apa adanya: diurai lalu disusun ulang di tiap ketikan akan
   // menelan spasi dan baris baru yang baru saja diketik.
   const [teks, setTeks] = useState(() => teksPilihan(a.pilihan));
+  const takTerpakai = pilihanTakTerpakai(a, questions);
   return (
     <>
       <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text, marginBottom: 8 }}>
@@ -202,11 +215,17 @@ function PilihanSama({ a, questions, onChange }) {
           'Tulis persis seperti di pertanyaannya. Nama yang ditulis berbeda digabung dengan "=". Jangan masukkan "Menolak menjawab" atau "Belum memutuskan".'
         }
       />
+      {takTerpakai.length ? (
+        <div style={{ color: theme.red, fontSize: 12, lineHeight: 1.5, marginTop: -6, marginBottom: 12 }}>
+          Tidak dibandingkan karena tidak ada di sedikitnya dua pertanyaan yang dicentang:{" "}
+          {takTerpakai.map((g) => g[0]).join(", ")}. Periksa ejaannya.
+        </div>
+      ) : null}
     </>
   );
 }
 
-const berangka = (q) => ["rating", "number", "text", "choice"].includes(q.type);
+const berangka = (q) => ["rating", "number", "text"].includes(q.type);
 
 function IsiAturan({ a, questions, onChange }) {
   if (a.jenis === "pilihan-sama") return <PilihanSama a={a} questions={questions} onChange={onChange} />;
@@ -302,7 +321,9 @@ function KartuAturan({ a, questions, onChange, onHapus }) {
   );
 }
 
-function Usulan({ daftar, penuh, onTambah }) {
+function Usulan({ daftar, questions, penuh, onTambah }) {
+  const nomor = (a) =>
+    [...new Set(pertanyaanAturan(a))].map((id) => questions.findIndex((q) => q.id === id) + 1).sort((x, y) => x - y);
   return (
     <div style={{ background: theme.surfaceAlt, borderRadius: 11, padding: 12, marginBottom: 14 }}>
       <div
@@ -324,7 +345,10 @@ function Usulan({ daftar, penuh, onTambah }) {
         {daftar.map((a) => (
           <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: theme.text, lineHeight: 1.45 }}>
-              {a.nama} <span style={{ color: theme.textMuted }}>({JENIS[a.jenis].label.toLowerCase()})</span>
+              {a.nama}{" "}
+              <span style={{ color: theme.textMuted }}>
+                ({JENIS[a.jenis].label.toLowerCase()}, pertanyaan {nomor(a).join(", ")})
+              </span>
             </div>
             <Button
               variant="ghost"
@@ -366,7 +390,7 @@ export function AturanKonsistensiEditor({ nilai, onChange, questions }) {
         <code>npm run lengkapi:sheets</code> dijalankan di server.
       </div>
 
-      {usulan.length ? <Usulan daftar={usulan} penuh={penuh} onTambah={tambah} /> : null}
+      {usulan.length ? <Usulan daftar={usulan} questions={questions} penuh={penuh} onTambah={tambah} /> : null}
 
       {nilai.length ? (
         <div style={{ display: "grid", gap: 10, marginBottom: 14 }}>

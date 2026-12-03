@@ -85,7 +85,7 @@ export function isSetuju(teks: string): boolean {
   const kata = norm.split(" ").map((k) => rapatkan(pangkal(rapatkan(k))));
   const rapi = kata.join(" ");
   // "iya kak lagi isi", "saya baru ngisi" — sedang mengerjakannya, bukan minta dikirimi lagi.
-  if (/\b(lagi|baru) (isi|mengisi|ngisi|ikut|ikutan)\b/.test(rapi)) return false;
+  if (/\b(lagi|baru( (saja|aja))?( (saya|aku|sy|kami))?) (isi|mengisi|ngisi|ikut|ikutan)\b/.test(rapi)) return false;
   return (
     kata.length <= MAKS_KATA_SETUJU &&
     (kata.some((k) => SETUJU.has(k)) || rapi.includes("senang hati")) &&

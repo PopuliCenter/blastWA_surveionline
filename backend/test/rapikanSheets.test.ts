@@ -290,6 +290,8 @@ describe("rencanaKonsistensiTab", () => {
     expect(rencanaKonsistensiTab({ header: HEADER, baris: [b()], nilai: new Map() })).toMatchObject({
       lewati: expect.stringContaining("aturan konsistensi"),
     });
+    // Satu-satunya baris yang cocok berkunci ganda (dua survei di menit yang sama): judul pun tidak ditambah.
+    expect(jalan(HEADER, [b()], null)).toMatchObject({ lewati: expect.stringContaining("aturan konsistensi") });
     expect(jalan(HEADER, [b("catatan tim")])).toMatchObject({ lewati: expect.stringContaining("tanpa judul") });
   });
 });

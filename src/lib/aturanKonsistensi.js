@@ -9,7 +9,8 @@ export const MAKS_ATURAN_KONSISTENSI = 30;
 export const MAKS_NAMA_ATURAN = 80;
 
 const rapi = (v) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ") : "");
-const samakan = (v) => rapi(v).toLowerCase();
+// Pembanding teks jawaban: sama dengan yang dipakai penilai di backend.
+export const samakan = (v) => rapi(v).toLowerCase();
 const kosong = (v) => v === undefined || v === null || v === "";
 const angkaIsian = (v) => (typeof v === "number" ? v : rapi(v) === "" ? NaN : Number(rapi(v).replace(",", ".")));
 
@@ -106,6 +107,31 @@ export function lepasPertanyaan(aturan, id) {
   return { aturan: sisa, dilepas };
 }
 
+// Pertanyaan disunting: bila jawabannya berganti bentuk (pilihan ↔ angka), isi syarat yang menunjuknya
+// dikosongkan. Galat "pilih sedikitnya satu jawaban" lalu menahan simpan — lebih baik daripada aturan
+// yang diam-diam tidak pernah kena karena masih memegang jawaban bentuk lama.
+export function sesuaikanAturan(aturan, lama, baru) {
+  const pilihan = pilihanJawaban(baru);
+  if ((pilihanJawaban(lama) === null) === (pilihan === null)) return aturan;
+  const syaratBaru = pilihan ? { pertanyaan: baru.id, nilai: [] } : { pertanyaan: baru.id, min: "", maks: "" };
+  return aturan.map((a) =>
+    a.jenis === "pasangan" && a.syarat.some((s) => s.pertanyaan === baru.id)
+      ? { ...a, syarat: a.syarat.map((s) => (s.pertanyaan === baru.id ? syaratBaru : s)) }
+      : a,
+  );
+}
+
+// Baris pilihan-sama yang tidak akan pernah dibandingkan: tak satu pun namanya ditawarkan di sedikitnya
+// dua pertanyaan yang dipilih — tulisannya diganti di pertanyaan, atau salah ketik di aturan.
+export function pilihanTakTerpakai(a, questions) {
+  const dipilih = questions.filter((q) => a.pertanyaan.includes(q.id)).map((q) => pilihanJawaban(q) || []);
+  if (dipilih.length < 2) return [];
+  return a.pilihan.filter((g) => {
+    const nama = new Set(g.map(samakan));
+    return dipilih.filter((p) => p.some((c) => nama.has(samakan(c)))).length < 2;
+  });
+}
+
 // Pilihan jawaban sebuah pertanyaan, atau null bila jawabannya bukan pilihan (angka, teks).
 export function pilihanJawaban(q) {
   if (q?.type === "boolean" || q?.type === "consent") return ["Ya", "Tidak"];
@@ -157,26 +183,38 @@ const singkatan = (t) => {
 
 const pilihanSungguhan = (q) => (q.options?.choices || []).map(String).filter((c) => c.trim() && !bukanPilihan(c));
 const NEGATIF = /^(sangat|jauh) (tidak|buruk|memburuk|menurun|rendah|jelek|turun)/;
+// Pernyataan yang arahnya terbalik ("setuju bila MBG DIHENTIKAN") dan skala bermuatan negatif ("Sangat
+// khawatir"): setuju atau tingginya justru searah dengan skor rendah, jadi pasangannya tidak diusulkan.
+const PEMBALIK =
+  /\b(dihentikan|penghentian|dihapus(kan)?|penghapusan|dibatalkan|pembatalan|ditolak|menolak|penolakan|dikurangi|pengurangan|dicabut|pencabutan|diganti|dibubarkan)\b/i;
+const MUATAN_NEGATIF = /\b(khawatir|takut|cemas|sulit|berat|kecewa|marah|resah)\b/i;
+const WAKIL = /\b(wakil|wapres|cawapres|wagub|cawagub|wabup|cawabup|wawali|cawawali)\b/i;
+// Menyebut presiden DAN wakilnya sekaligus: skor salah satunya bukan pasangan yang adil.
+const duaTokoh = (q) => WAKIL.test(q.text) && /\bpresiden\b/i.test(q.text.replace(/wakil presiden/gi, ""));
 
 // Pilihan berskala yang kedua ujungnya berlawanan ("Sangat puas" … "Sangat tidak puas").
 function kutub(q) {
   if (q.type !== "choice") return null;
   const p = pilihanSungguhan(q);
   if (p.length < 3 || p.length > 6) return null;
+  if (MUATAN_NEGATIF.test(p[0]) || MUATAN_NEGATIF.test(p.at(-1))) return null;
   const [awal, akhir] = [samakan(p[0]), samakan(p.at(-1))];
   if (!/^(sangat|jauh) /.test(awal) || !/^(sangat|jauh) /.test(akhir)) return null;
   if (NEGATIF.test(awal) === NEGATIF.test(akhir)) return null;
   return NEGATIF.test(awal) ? { atas: p.at(-1), bawah: p[0] } : { atas: p[0], bawah: p.at(-1) };
 }
 
+const terbalik = (ujungBawah) => /^sangat /.test(ujungBawah) && !NEGATIF.test(ujungBawah);
+
 // Pertanyaan skor berentang lebar (1–10). Skala yang ujung bawahnya justru positif dilewati.
 function skor(q) {
+  // Jangkarnya sering ditulis di teks: "(1 sangat tidak puas, 10 sangat puas)".
+  const jangkar = /\b1\s*(?:=|:|adalah|berarti)?\s*(sangat [^,;)]+)/i.exec(q.text || "");
+  if (jangkar && terbalik(samakan(jangkar[1]))) return null;
   if (q.type === "rating") {
     const min = Number(q.options?.min ?? 1);
     const maks = Number(q.options?.max ?? 5);
-    const bawah = samakan(q.options?.minLabel);
-    if (/^sangat /.test(bawah) && !NEGATIF.test(bawah)) return null;
-    return maks - min >= 6 ? { min, maks } : null;
+    return maks - min >= 6 && !terbalik(samakan(q.options?.minLabel)) ? { min, maks } : null;
   }
   return q.type === "number" && /skala 1 sampai 10|\b1\s*[-–]\s*10\b/i.test(q.text) ? { min: 1, maks: 10 } : null;
 }
@@ -193,22 +231,35 @@ const senama = (a, b) => {
   return x === y || x.startsWith(`${y} `) || y.startsWith(`${x} `);
 };
 
-// Dua usulan sama bila jenis, pertanyaan, dan (untuk pasangan) jawabannya sama — nama dan batas angka
-// yang sudah disunting tim tidak membuatnya diusulkan lagi.
-const sidik = (a) =>
-  [
-    a.jenis,
-    [...pertanyaanAturan(a)].sort().join(","),
-    a.jenis === "pasangan" ? a.syarat.map((s) => (s.nilai || []).map(samakan).join("/")).join("") : "",
-  ].join("|");
+// Sudah ada aturan yang mencakup usulan ini? Bukan kesamaan persis: aturan yang sudah disunting tim
+// ("Sangat puas" ditambah "Puas", atau grup simulasi sebelum simulasi ketiga dibuat) tetap mencakup
+// pertentangan yang sama, dan menambahkannya lagi membuat satu pertentangan dihitung dua pelanggaran.
+function tercakup(usul, aturan) {
+  return aturan.some((a) => {
+    if (a.jenis !== usul.jenis) return false;
+    const milik = pertanyaanAturan(a);
+    const sama = pertanyaanAturan(usul).filter((p) => milik.includes(p)).length;
+    if (a.jenis === "pilihan-sama") return sama >= 2;
+    if (sama !== pertanyaanAturan(usul).length || sama !== milik.length) return false;
+    if (a.jenis !== "pasangan") return true;
+    return usul.syarat.every((u) => {
+      const s = a.syarat.find((x) => x.pertanyaan === u.pertanyaan);
+      if (!u.nilai || !s?.nilai || s.bukan) return !u.nilai;
+      return u.nilai.some((n) => s.nilai.some((m) => samakan(m) === samakan(n)));
+    });
+  });
+}
+
+// Kata umur/usia yang bukan menanyakan umur respondennya.
+const BUKAN_UMUR_RESPONDEN =
+  /\b(anak|cucu|balita|batas|batasan|sekolah|menikah|pernikahan|perkawinan|jumlah|pendapat|capres|cawapres|calon|presiden|suami|istri|pasangan|kepala keluarga)\b/i;
 
 // Usulan aturan untuk survei ini, tanpa yang sudah ada.
 export function saranAturan(questions, aturan = []) {
   const hasil = [];
-  const ada = new Set(aturan.map(sidik));
   const nama = new Set(aturan.map((a) => samakan(a.nama)));
   const usul = (a) => {
-    if (ada.has(sidik(a))) return;
+    if (tercakup(a, aturan)) return;
     const dasar = sebut(a.nama).slice(0, MAKS_NAMA_ATURAN - 5);
     let n = dasar;
     for (let i = 2; nama.has(n.toLowerCase()); i++) n = `${dasar} (${i})`;
@@ -217,7 +268,11 @@ export function saranAturan(questions, aturan = []) {
   };
 
   for (const q of questions)
-    if (/\b(umur|usia)\b/i.test(q.text) && (q.type === "number" || q.type === "text"))
+    if (
+      /\b(umur|usia)\b/i.test(q.text) &&
+      !BUKAN_UMUR_RESPONDEN.test(q.text) &&
+      (q.type === "number" || q.type === "text")
+    )
       usul({ jenis: "rentang", nama: "Umur tidak wajar", bobot: "kuat", pertanyaan: q.id, min: 17, maks: 100 });
 
   for (const p of pasanganSkala(questions)) usul(p);
@@ -241,12 +296,19 @@ function pasanganSkala(questions) {
   };
   return questions.flatMap((k, i) => {
     const ujung = kutub(k);
-    if (!ujung) return [];
-    const calon = questions
+    if (!ujung || PEMBALIK.test(k.text) || duaTokoh(k)) return [];
+    const [calon, kedua] = questions
       .flatMap((s, j) => (s !== k && skor(s) ? [{ s, jarak: Math.abs(i - j), ...kaitan(k, s) }] : []))
-      .filter((x) => x.jarak <= 2 && x.nilai >= (x.jarak === 1 ? 0.25 : 0.4))
-      .sort((x, y) => y.nilai - x.nilai || x.jarak - y.jarak)[0];
-    if (!calon) return [];
+      .filter(
+        (x) =>
+          x.jarak <= 2 &&
+          x.nilai >= (x.jarak === 1 ? 0.25 : 0.4) &&
+          WAKIL.test(x.s.text) === WAKIL.test(k.text) &&
+          !PEMBALIK.test(x.s.text),
+      )
+      .sort((x, y) => y.nilai - x.nilai || x.jarak - y.jarak);
+    // Dua skor yang sama-sama mirip: tidak jelas mana pasangannya, jadi tidak diusulkan.
+    if (!calon || (kedua && kedua.nilai >= calon.nilai * 0.7)) return [];
     const r = skor(calon.s);
     return [
       [ujung.atas, r.min, r.min + 1],
@@ -263,22 +325,35 @@ function pasanganSkala(questions) {
   });
 }
 
-// Simulasi berlapis: pertanyaan pilihan yang tulisannya hampir sama dan berbagi sedikitnya dua calon.
+// Yang membuat dua pertanyaan "siapa yang Anda pilih" WAJAR dijawab berbeda: jabatan wakil, ingkaran
+// ("yang TIDAK akan Anda pilih"), pilihan pertama/kedua, dan waktu yang lain (Pilpres 2024, lalu).
+const pembeda = (q) =>
+  [
+    WAKIL.test(q.text),
+    /\b(tidak|bukan|jangan)\b/i.test(q.text),
+    (/\bpilihan (pertama|kedua|ketiga)\b/i.exec(q.text) || [""])[0].toLowerCase(),
+    (q.text.match(/\b20\d\d\b/g) || []).join(","),
+    /\b(lalu|sebelumnya|kemarin)\b/i.test(q.text),
+  ].join("|");
+
+// Simulasi berlapis: pertanyaan MEMILIH ORANG yang tulisannya hampir sama dan berbagi sedikitnya dua
+// calon. Baterai penilaian ("seberapa puas … di bidang hukum/ekonomi") bukan: jawabannya memang boleh beda.
 function pilihanBerlapis(questions) {
   const mirip = (x, y) => {
     const [a, b] = [kataKhas(x.text), kataKhas(y.text)];
     const sama = a.filter((w) => b.includes(w)).length;
     return sama / (a.length + b.length - sama || 1);
   };
-  const wakil = (q) => /\b(wakil|cawapres)\b/i.test(q.text);
   const berbagi = (x, y) =>
     pilihanSungguhan(x).filter((c) => pilihanSungguhan(y).some((d) => senama(c, d))).length >= 2;
-  const simulasi = questions.filter((q) => q.type === "choice" && !kutub(q) && pilihanSungguhan(q).length >= 3);
+  const simulasi = questions.filter(
+    (q) => q.type === "choice" && /\bsiapa(kah)?\b/i.test(q.text) && !kutub(q) && pilihanSungguhan(q).length >= 3,
+  );
   const terpakai = new Set();
   return simulasi.flatMap((q) => {
     if (terpakai.has(q)) return [];
     const grup = simulasi
-      .filter((x) => x === q || (!terpakai.has(x) && wakil(x) === wakil(q) && mirip(q, x) >= 0.6 && berbagi(x, q)))
+      .filter((x) => x === q || (!terpakai.has(x) && pembeda(x) === pembeda(q) && mirip(q, x) >= 0.6 && berbagi(x, q)))
       .slice(0, 8);
     if (grup.length < 2) return [];
     grup.forEach((x) => terpakai.add(x));
@@ -296,7 +371,7 @@ function pilihanBerlapis(questions) {
     return [
       {
         jenis: "pilihan-sama",
-        nama: `Pilihan berubah: ${kataKhas(q.text).slice(-3).join(" ")}`,
+        nama: `Pilihan berubah antarpertanyaan: ${kataKhas(q.text).at(-1) ?? ""}`,
         bobot: "kuat",
         pertanyaan: grup.map((x) => x.id),
         pilihan: dibandingkan,

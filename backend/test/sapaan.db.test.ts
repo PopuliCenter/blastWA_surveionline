@@ -6,6 +6,7 @@ const URL_UJI = process.env.KUOTA_DB_URL;
 
 const terkirim: { to: string; text: string }[] = [];
 const panggilanAi: string[] = [];
+let jedaFlow = 0; // meniru vendor yang lambat mengirim formulir
 let n = 0;
 const idUnik = () => `sapa-${Date.now()}-${++n}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -16,6 +17,7 @@ vi.mock("../src/providers/registry.js", () => ({
       return { status: "sent", vendorMessageId: idUnik(), raw: {} };
     },
     async sendFlow({ to }: { to: string }) {
+      await new Promise((r) => setTimeout(r, jedaFlow));
       terkirim.push({ to, text: "[flow]" });
       return { status: "sent", vendorMessageId: idUnik(), raw: {} };
     },
@@ -244,6 +246,10 @@ describe.skipIf(!URL_UJI)("balasan sapaan", () => {
     const hp = nomorBaru();
     await kirim(hp, "isi lama");
     await prisma.survey.update({ where: { id: lama.id }, data: { triggerEnabled: false } });
+    await prisma.surveyResponse.updateMany({
+      where: { surveyId: lama.id },
+      data: { startedAt: new Date(Date.now() - 60 * 60 * 1000) },
+    });
     await kirim(hp, "selamat siang");
     expect(ke(hp)[1]).toContain(`Formulir *${lama.title}* yang kami kirim sebelumnya`);
     await kirim(hp, "ya");
@@ -280,6 +286,31 @@ describe.skipIf(!URL_UJI)("balasan sapaan", () => {
       expect(await prisma.surveyResponse.count({ where: { surveyId: s.id, contact: { phone: hp } } })).toBe(1);
       await prisma.survey.update({ where: { id: s.id }, data: { status: "closed" } });
     }
+  });
+
+  it("salam yang tiba selagi formulirnya dikirim tidak disusul 'kami kirim sebelumnya'", async () => {
+    await survei();
+    const hp = nomorBaru();
+    await prisma.contact.create({ data: { phone: hp } });
+    jedaFlow = 300;
+    try {
+      const formulir = kirim(hp, "isi survey");
+      await new Promise((r) => setTimeout(r, 150));
+      await kirim(hp, "Assalamualaikum");
+      await formulir;
+    } finally {
+      jedaFlow = 0;
+    }
+    expect(ke(hp)).toEqual(["[flow]"]);
+  });
+
+  it("pemicu dimatikan sesudah ajakan: 'ya' tidak lagi memulai surveinya", async () => {
+    const s = await survei();
+    const hp = nomorBaru();
+    await kirim(hp, "halo");
+    await prisma.survey.update({ where: { id: s.id }, data: { triggerEnabled: false } });
+    await kirim(hp, "ya");
+    expect(await prisma.surveyResponse.count({ where: { surveyId: s.id } })).toBe(0);
   });
 
   it("yang baru ditolak kuota provinsinya tidak diajak ke survei yang sama", async () => {

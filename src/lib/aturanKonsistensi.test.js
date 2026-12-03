@@ -4,7 +4,9 @@ import {
   lepasPertanyaan,
   pertanyaanAturan,
   pilihanJawaban,
+  pilihanTakTerpakai,
   saranAturan,
+  sesuaikanAturan,
 } from "./aturanKonsistensi";
 
 const M = "Menolak menjawab";
@@ -136,5 +138,134 @@ describe("lepasPertanyaan & pilihanJawaban", () => {
     expect(pilihanJawaban({ type: "boolean" })).toEqual(["Ya", "Tidak"]);
     expect(pilihanJawaban({ type: "rating" })).toBeNull();
     expect(pilihanJawaban(undefined)).toBeNull();
+  });
+});
+
+describe("saranAturan tidak menuduh responden jujur", () => {
+  const ber = (...qs) => qs.map((q, i) => ({ ...q, id: `x${i}` }));
+  const jenis = (...qs) => saranAturan(ber(...qs)).map((a) => a.jenis);
+  const CALON = ["Anies", "Dedi", "Prabowo", M];
+  const pilih = (t) => choice(t, ...CALON);
+  const puas = (t) => choice(t, "Sangat puas", "Puas", "Tidak puas", "Sangat tidak puas", M);
+
+  it.each([
+    [
+      "menolak calon",
+      "siapakah yang akan Anda pilih sebagai Presiden?",
+      "siapakah yang TIDAK akan Anda pilih sebagai Presiden?",
+    ],
+    [
+      "presiden vs wapres",
+      "siapakah yang akan Anda pilih sebagai Presiden?",
+      "siapakah yang akan Anda pilih sebagai Wapres?",
+    ],
+    [
+      "2024 vs sekarang",
+      "Siapakah calon presiden yang Anda pilih pada Pilpres 2024?",
+      "Siapakah calon presiden yang Anda pilih pada Pilpres hari ini?",
+    ],
+    [
+      "pilihan pertama vs kedua",
+      "Siapa calon presiden pilihan pertama Anda?",
+      "Siapa calon presiden pilihan kedua Anda?",
+    ],
+  ])("pilihan orang yang wajar berbeda: %s", (_n, a, b) => {
+    expect(jenis(pilih(a), pilih(b))).toEqual([]);
+  });
+
+  it("baterai penilaian dan frekuensi bukan simulasi calon", () => {
+    const skala = ["Sangat puas", "Cukup puas", "Kurang puas", "Tidak puas sama sekali"];
+    const b = (x) => choice(`Seberapa puas Anda dengan kinerja Pemerintahan Prabowo di bidang ${x}?`, ...skala);
+    expect(jenis(b("hukum"), b("ekonomi"), b("pendidikan"))).toEqual([]);
+  });
+
+  it("skor Gibran tidak dijodohkan dengan kepuasan atas Prabowo", () => {
+    const usul = saranAturan(
+      ber(
+        puas("Seberapa puas Anda dengan kinerja Pemerintahan Presiden Prabowo Subianto - Gibran Rakabuming Raka?"),
+        skor("Dari skala 1 sampai 10, berapa nilai kinerja Prabowo Subianto sebagai Presiden?"),
+        skor("Dari skala 1 sampai 10, berapa nilai kinerja Gibran Rakabuming Raka sebagai Wakil Presiden?"),
+        choice(
+          "Seberapa yakin Anda Presiden Prabowo dan Wakil Presiden Gibran membuat Indonesia lebih baik?",
+          "Sangat yakin",
+          "Yakin",
+          "Tidak yakin",
+          "Sangat tidak yakin",
+        ),
+      ),
+    );
+    expect(usul.flatMap(pertanyaanAturan)).not.toContain("x2");
+    expect(
+      jenis(
+        puas("Seberapa puas Anda dengan kinerja Presiden Prabowo?"),
+        skor("Dari skala 1 sampai 10, berapa kinerja Wakil Presiden Gibran?"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("pernyataan terbalik, skala bermuatan negatif, dan jangkar skor terbalik", () => {
+    const mbg = skor("Dari skala 1 sampai 10, seberapa puas Anda dengan Program Makan Bergizi Gratis?");
+    expect(jenis(mbg, choice("Seberapa setuju Anda bila MBG dihentikan?", ...S4))).toEqual([]);
+    expect(jenis(mbg, choice("Seberapa setuju Anda dengan MBG?", ...S4))).toEqual(["pasangan", "pasangan"]);
+    const ekonomi = skor("Dari skala 1 sampai 10, seberapa baik kondisi ekonomi Indonesia?");
+    const khawatir = ["Sangat khawatir", "Khawatir", "Tidak khawatir", "Sangat tidak khawatir"];
+    expect(jenis(ekonomi, choice("Seberapa khawatir Anda dengan kondisi ekonomi Indonesia?", ...khawatir))).toEqual([]);
+    const terbalik = skor("Seberapa puas Anda dengan MBG? (1 sangat puas, 10 sangat tidak puas)");
+    expect(jenis(terbalik, choice("Seberapa setuju Anda dengan MBG?", ...S4))).toEqual([]);
+  });
+
+  it("umur hanya untuk umur respondennya", () => {
+    const angka = (text, type = "number") => ({ text, type });
+    for (const t of ["Umur?", "Berapa usia Anda?", "Usia Bapak/Ibu saat ini"])
+      expect(jenis(angka(t)), t).toEqual(["rentang"]);
+    for (const t of ["Berapa jumlah anak usia sekolah?", "Berapa usia anak pertama Anda?"])
+      expect(jenis(angka(t)), t).toEqual([]);
+    expect(jenis(angka("Apa pendapat Anda tentang batas usia capres?", "text"))).toEqual([]);
+  });
+
+  it("aturan yang sudah disunting atau grup yang bertambah tidak diusulkan sekali lagi", () => {
+    const usul = saranAturan(INSTRUMEN).map((a, i) => ({ ...a, id: `k${i}` }));
+    const lebar = usul.map((a) =>
+      a.jenis === "pasangan" && a.syarat[0].nilai[0] === "Sangat puas"
+        ? {
+            ...a,
+            syarat: [
+              { ...a.syarat[0], nilai: ["Sangat puas", "Puas"] },
+              { ...a.syarat[1], maks: 3 },
+            ],
+          }
+        : a.jenis === "pilihan-sama"
+          ? { ...a, pertanyaan: a.pertanyaan.slice(0, 2) }
+          : a,
+    );
+    expect(saranAturan(INSTRUMEN, lebar)).toEqual([]);
+    // Arah atas dan bawah tetap dua aturan yang berbeda.
+    expect(saranAturan(INSTRUMEN, [usul[1]]).filter((a) => a.jenis === "pasangan")).toHaveLength(5);
+  });
+});
+
+describe("pertanyaan disunting", () => {
+  const q = { id: "a", type: "choice", options: { choices: ["X", "Y"] } };
+  const aturan = [
+    {
+      jenis: "pasangan",
+      syarat: [
+        { pertanyaan: "a", nilai: ["X"] },
+        { pertanyaan: "b", min: 1 },
+      ],
+    },
+  ];
+  it("bentuk jawaban berganti: syaratnya dikosongkan; pilihan yang sekadar diubah tidak", () => {
+    expect(sesuaikanAturan(aturan, q, { ...q, type: "rating" })[0].syarat).toEqual([
+      { pertanyaan: "a", min: "", maks: "" },
+      { pertanyaan: "b", min: 1 },
+    ]);
+    expect(sesuaikanAturan(aturan, q, { ...q, options: { choices: ["X"] } })).toBe(aturan);
+  });
+  it("nama calon yang tidak lagi ditawarkan di dua pertanyaan disebutkan", () => {
+    const b = { ...q, id: "b", options: { choices: ["x ", "Z"] } };
+    const a = { pertanyaan: ["a", "b"], pilihan: [["X"], ["Y"], ["Salah ketik"]] };
+    expect(pilihanTakTerpakai(a, [q, b])).toEqual([["Y"], ["Salah ketik"]]);
+    expect(pilihanTakTerpakai({ ...a, pertanyaan: ["a"] }, [q, b])).toEqual([]);
   });
 });

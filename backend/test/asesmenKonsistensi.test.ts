@@ -124,6 +124,40 @@ describe("pasangan, selisih, rentang", () => {
   });
 });
 
+describe("angka wajar & Tidak tahu", () => {
+  const ber = (type: string) => [{ id: "umur", type }];
+  const rupiah = K("r", { jenis: "rentang", pertanyaan: "umur", min: 100_000, maks: 100_000_000 });
+  it("angka di mana pun dalam jawaban ketikan dan titik ribuan dibaca", () => {
+    for (const t of ["Umur 32", "Umur saya 32 tahun", "Usia: 45 thn"])
+      expect(nilai([UMUR], { umur: t }, {}, ber("text"))[0], t).toBe("Konsisten");
+    for (const t of ["2.500.000", "Rp 2.500.000", "500.000"])
+      expect(nilai([rupiah], { umur: t }, {}, ber("text"))[0], t).toBe("Konsisten");
+    expect(nilai([UMUR], { umur: "Umur saya 12" }, {}, ber("text"))[0]).toBe("Perlu dicek");
+  });
+  it("tanggal, kelompok umur, dan pertanyaan yang tipenya diganti tidak dinilai", () => {
+    expect(nilai([UMUR], { umur: "25/05/1990" }, {}, ber("text"))).toEqual(["", ""]);
+    for (const [t, v] of [
+      ["choice", "26-40"],
+      ["choice", "Dewasa"],
+      ["date", "1990-05-12"],
+    ] as const)
+      expect(nilai([UMUR], { umur: v }, {}, ber(t)), v).toEqual(["", ""]);
+  });
+  it("'Tidak tahu' yang dipilih sebagai syarat adalah jawaban; selain itu tetap tidak dinilai", () => {
+    const q = [choice("tahu", "Tahu", "Tidak tahu"), { id: "skor", type: "rating" }];
+    const a = (nilaiTahu: string, bukan = false) =>
+      K("x", {
+        jenis: "pasangan",
+        syarat: [
+          { pertanyaan: "tahu", nilai: [nilaiTahu], ...(bukan ? { bukan } : {}) },
+          { pertanyaan: "skor", min: 9 },
+        ],
+      });
+    expect(nilai([a("Tidak tahu")], { tahu: "Tidak tahu", skor: "10" }, {}, q)[0]).toBe("Perlu dicek");
+    expect(nilai([a("Tahu", true)], { tahu: "Tidak tahu", skor: "10" }, {}, q)).toEqual(["", ""]);
+  });
+});
+
 describe("yang tidak dinilai", () => {
   const A = { umur: "12" };
   it("belum selesai, menolak ikut, ditolak kuota", () => {

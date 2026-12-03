@@ -34,10 +34,10 @@ const daftar = (kata: string): Set<string> => new Set(kata.split(" ").map(rapat)
 const SALAM_ISLAM = new RegExp(
   `(?:^| )(?:${[
     "a?s ?s?a?la?m ?m?u?a? ?w?a?la?[iy]?[kq][ui]?[mn]",
-    "asalamu?a[iy]?[kq]u?m",
+    "asalamu? ?a[iy]?[kq]u?m",
     "a?sa?mu? ?a?la?[iy]?[kq]u?[mn]",
     "asalamu ?alaiku",
-    "(?:as)?s[ae]ml?[ei]kum",
+    "a?s[ae]ml?[ei]kum",
     "askum",
     "aslmk?u?m?",
     "aslkm",
@@ -109,14 +109,13 @@ function uraikan(teks: string, tambahan: readonly string[]) {
   let halo = false;
   let waktu = "";
   const kata = (sisa ? sisa.split(" ") : []).filter((k) => !(islam && LANJUTAN_SALAM.test(k)));
-  // Kata di luar salam; "ya" tepat sesudah kata waktu ("selamat siang ya kak") hanya partikel.
   const diluar: string[] = [];
-  kata.forEach((k, i) => {
+  for (const k of kata) {
     const w = WAKTU.get(k);
     if (w) waktu ||= w;
     else if (HALO.has(k)) halo = true;
-    else if (!PEMBUKA_WAKTU.has(k) && !(k === "ya" && WAKTU.has(kata[i - 1] ?? ""))) diluar.push(k);
-  });
+    else if (!PEMBUKA_WAKTU.has(k)) diluar.push(k);
+  }
   return { asli, islam, awalIslam, lain, kustom, halo, waktu, diluar, panjang: kata.length };
 }
 
@@ -133,9 +132,49 @@ export function kenaliSapaan(teks: string, tambahan: readonly string[] = []): { 
 
 // Pesan tanpa salamnya: "Ya, selamat siang" → "ya". Dipakai mengenali persetujuan atas ajakan yang
 // dibuka atau ditutup dengan salam. null bila memang tidak ada salamnya.
+//
+// Lebih hati-hati daripada kenaliSapaan, karena hasilnya bisa memulai survei:
+//   • kata waktu hanya salam bila didahului "selamat", atau membuka pesan dan langsung diikuti
+//     panggilan ("pagi kak, …"). "Siap kak, malam saya isi" adalah PENUNDAAN — "malam" tetap tinggal;
+//   • "ya" sesudah salam di penggalan yang sama ("salam kenal ya kak", "pagi bu ya") hanya partikel.
+//     Yang dipisah tanda baca ("Selamat pagi, ya") adalah jawaban.
+const PANGGILAN = daftar(
+  "kak kakak ka kk min mimin admin pak bapak bpk pa bu ibu mas mbak mba mbk bang abang gan sis bro kang teh om tante " +
+    "bunda bos dek adek",
+);
+const PERMISI = daftar("permisi misi punten");
 export function tanpaSalam(teks: string, tambahan: readonly string[] = []): string | null {
-  const u = uraikan(teks, tambahan);
-  return u.islam || u.lain || u.kustom || u.halo || u.waktu ? u.diluar.join(" ") : null;
+  const frasa = [...[...tambahan].map(rapat), ...SALAM_LAIN.map(([f]) => f)].filter(Boolean);
+  let ada = false;
+  let islam = false;
+  const sisa: string[] = [];
+  latinkan(teks)
+    .split(/[,.;:!\n]+/)
+    .map(rapat)
+    .filter(Boolean)
+    .forEach((penggal, p) => {
+      // "#" = tempat salam yang sudah diambil; tidak mungkin ada di teks yang sudah dinormalisasi.
+      let t = penggal.replace(SALAM_ISLAM, " # ").replace(/\s+/g, " ").trim();
+      if (t !== penggal) islam = true;
+      for (const f of frasa) t = ` ${t} `.split(` ${f} `).join(" # ").trim();
+      const kata = t.split(/\s+/).filter((k) => !(islam && LANJUTAN_SALAM.test(k)));
+      let sesudahSalam = false;
+      let awal = true; // belum ada kata selain salam di penggalan ini
+      kata.forEach((k, i) => {
+        const waktu =
+          WAKTU.has(k) &&
+          (PEMBUKA_WAKTU.has(kata[i - 1] ?? "") ||
+            (p === 0 && awal && (i === kata.length - 1 || PANGGILAN.has(kata[i + 1]!))));
+        if (k === "#" || waktu || PERMISI.has(k)) ada = sesudahSalam = true;
+        else if (HALO.has(k)) ada = true;
+        else if (PEMBUKA_WAKTU.has(k) && WAKTU.has(kata[i + 1] ?? "")) return;
+        else if (!(k === "ya" && sesudahSalam)) {
+          sisa.push(k);
+          awal = false;
+        }
+      });
+    });
+  return ada ? sisa.join(" ") : null;
 }
 
 // ===== Templat balasan =====

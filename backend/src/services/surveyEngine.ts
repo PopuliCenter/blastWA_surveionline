@@ -709,8 +709,11 @@ async function balasSapaan(vendor: string, phone: string, contactId: string, s: 
       OR: [{ metode: "form" }, { metode: null, survey: { mode: "flow" } }],
     },
     orderBy: { startedAt: "desc" },
-    select: { kataPemicu: true, survey: { select: { id: true, title: true } } },
+    select: { kataPemicu: true, startedAt: true, survey: { select: { id: true, title: true } } },
   });
+  // Formulirnya sedang atau baru saja dikirim (salam dan "isi survei" tiba hampir bersamaan): jangan
+  // disusul "formulir yang kami kirim sebelumnya".
+  if (menunggu && menunggu.startedAt.getTime() > s.mulaiProses.getTime() - 30_000) return true;
   if (menunggu) {
     const { id, title } = menunggu.survey;
     const teks = isiTemplatSapaan("formulirMenunggu", s.atur.formulirMenunggu, { salam: s.salam, judul: title });
@@ -1923,6 +1926,9 @@ async function ajakanDisetujui(contactId: string, phone: string, teks: string | 
     where: {
       id: p.ajakanSurveyId,
       status: "active",
+      // Pemicunya dimatikan sesudah ajakan dikirim = surveinya tidak lagi terbuka lewat kata pemicu;
+      // formulir yang sudah ditunggu orang ini tetap boleh diminta ulang.
+      OR: [{ triggerEnabled: true }, { responses: { some: { contactId, completedAt: null } } }],
       saluranSurvei: { in: ["semua", saluranDari(phone)] },
     },
     include: { questions: { orderBy: { order: "asc" } } },

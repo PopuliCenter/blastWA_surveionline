@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { isiTemplatSapaan, kenaliSapaan, tanpaSalam, TEMPLAT_SAPAAN_BAWAAN } from "../src/lib/sapaan.js";
+import { isSetuju } from "../src/lib/kosakata.js";
 // @ts-expect-error modul JS frontend tanpa tipe
 import { TEMPLAT_SAPAAN_BAWAAN as BAWAAN_LAYAR } from "../../src/pages/autoreply/templatSapaan.js";
 
@@ -30,6 +31,9 @@ describe("kenaliSapaan — pesan yang hanya menyapa", () => {
     ["السلام عليكم ورحمة الله وبركاته", ISLAM],
     ["السلام عليكم selamat pagi", `${ISLAM}, selamat pagi`],
     ["Good afternoon", "Selamat siang"],
+    ["Assamlekum", ISLAM],
+    ["assalamu aikum", ISLAM],
+    ["selamat siang ya kak", "Selamat siang"],
     ["Halo kk", "Halo"],
     ["Selamat siang bpk/ibu", "Selamat siang"],
     ["Salam sejahtera bagi kita semua", "Salam sejahtera"],
@@ -102,7 +106,24 @@ describe("tanpaSalam", () => {
     expect(tanpaSalam("selamat siang ya kak")).toBe("kak");
     expect(tanpaSalam("Halo, ya")).toBe("ya");
     expect(tanpaSalam("saya mau ikut")).toBeNull();
+    expect(tanpaSalam("pagi kak, mau isi surveinya")).toBe("kak mau isi surveinya");
   });
+  it.each(["Siap kak, malam saya isi", "malam aja ya kak", "Saya bisa malam", "boleh sore", "ya malam saya isi"])(
+    "penundaan bukan persetujuan: %s",
+    (t) => expect(isSetuju(t) || isSetuju(tanpaSalam(t) ?? "")).toBe(false),
+  );
+  it.each([
+    "Salam kenal ya kak",
+    "permisi ya kak",
+    "Salam sehat ya pak",
+    "Selamat pagi bu ya",
+    "Selamat siang",
+    "Halo",
+  ])("salam berpartikel 'ya' bukan persetujuan: %s", (t) => expect(isSetuju(tanpaSalam(t) ?? "")).toBe(false));
+  it.each(["Ya, selamat siang", "Siang, ya", "Halo, ya", "Selamat pagi bu, ya", "selamat siang mau kak"])(
+    "persetujuan bersama salam: %s",
+    (t) => expect(isSetuju(tanpaSalam(t) ?? "")).toBe(true),
+  );
 });
 
 describe("isiTemplatSapaan", () => {
