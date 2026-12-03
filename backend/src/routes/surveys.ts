@@ -418,10 +418,13 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
       where: { id },
       select: {
         aturanKonsistensi: true,
-        questions: { orderBy: { order: "asc" }, select: { id: true, type: true, options: true } },
+        questions: { orderBy: { order: "asc" }, select: { id: true, type: true, options: true, text: true } },
       },
     });
     const nilai = penilaiKonsistensi(survei?.aturanKonsistensi, survei?.questions ?? []);
+    // Teks dan urutan pertanyaan diambil dari sini, bukan lewat include di tiap jawaban: 1.300 respons ×
+    // 35 pertanyaan berarti 45 ribu salinan data yang sama, dan itulah sebagian besar waktu muat Laporan.
+    const pertanyaan = new Map((survei?.questions ?? []).map((q, urutan) => [q.id, { teks: q.text, urutan }]));
     const responses = await prisma.surveyResponse.findMany({
       where: { surveyId: id },
       orderBy: { startedAt: "desc" },
@@ -433,7 +436,7 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
         contact: { select: { phone: true, name: true, igUsername: true, attributes: true, consentSource: true } },
         answers: {
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-          include: { question: { select: { text: true, order: true } } },
+          select: { questionId: true, value: true },
         },
         survey: { select: { mode: true } },
       },
@@ -486,9 +489,12 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
         asesmenKonsistensi,
         catatanKonsistensi,
         answers: r.answers
-          .slice()
-          .sort((a, b) => (a.question.order ?? 0) - (b.question.order ?? 0))
-          .map((a) => ({ question: a.question.text, value: a.value })),
+          .flatMap((a) => {
+            const q = pertanyaan.get(a.questionId);
+            return q ? [{ ...q, value: a.value }] : [];
+          })
+          .sort((a, b) => a.urutan - b.urutan)
+          .map((a) => ({ question: a.teks, value: a.value })),
       };
     });
   });

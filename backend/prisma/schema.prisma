@@ -365,6 +365,8 @@ model Answer {
   question   Question       @relation(fields: [questionId], references: [id], onDelete: Cascade)
   value      String
   createdAt  DateTime       @default(now())
+
+  @@index([responseId]) // jawaban per responden: Laporan, Respons, mesin survei, dan hapus respons
 }
 
 model VendorConfig {
