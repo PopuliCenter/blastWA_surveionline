@@ -112,6 +112,9 @@ model Survey {
   // Bentuk: { batas: [{ sampai: <menit>, label }], selebihnya: <label> }. Lihat
   // lib/asesmenDurasi.ts.
   aturanDurasi        Json?
+  // Disisihkan ke tab Arsip di halaman Survei. HANYA soal tampilan: status, respons, kuota, dan balasan
+  // bot tidak berubah. Survei yang diaktifkan lagi keluar dari arsip dengan sendirinya.
+  diarsipkanPada      DateTime?
   aturanKonsistensi   Json? // daftar aturan asesmen konsistensi (lib/asesmenKonsistensi.ts); null = tanpa aturan
   // Minta lokasi responden SETELAH ia selesai (pesan dengan tombol "Kirim lokasi"), untuk
   // memastikan ia benar berada di provinsi yang disebutnya dan untuk peta sebaran.

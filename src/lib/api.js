@@ -70,6 +70,7 @@ export const api = {
   pulihkanKuota: (id, provinsi) =>
     request(`/api/surveys/${id}/kuota/pulihkan`, { method: "POST", body: provinsi?.length ? { provinsi } : {} }),
   createSurvey: (data) => request("/api/surveys", { method: "POST", body: data }),
+  arsipSurvei: (ids, arsip) => request("/api/surveys/arsip", { method: "POST", body: { ids, arsip } }),
   updateSurvey: (id, data) => request(`/api/surveys/${id}`, { method: "PUT", body: data }),
   duplicateSurvey: (id) => request(`/api/surveys/${id}/gandakan`, { method: "POST" }),
   deleteSurvey: (id) => request(`/api/surveys/${id}`, { method: "DELETE" }),

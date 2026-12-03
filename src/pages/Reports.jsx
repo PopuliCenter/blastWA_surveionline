@@ -9,6 +9,7 @@ import {
   tidakKonsisten,
 } from "../lib/exportSurvey";
 import { ringkasLokasi, URUTAN_STATUS } from "../lib/petaSebaran";
+import { pilihanSurvei } from "../lib/arsipSurvei";
 import { PetaSebaran } from "./survey/PetaSebaran";
 import { PetaWilayah } from "./survey/PetaWilayah";
 import {
@@ -162,7 +163,7 @@ export default function Reports() {
   const survey = list.find((s) => s.id === sid) || null;
 
   useEffect(() => {
-    if (!sid && list.length) setSid(list[0].id);
+    if (!sid && list.length) setSid((list.find((s) => !s.diarsipkanPada) || list[0]).id);
   }, [list, sid]);
 
   const resp = useLoader(useCallback(() => (sid ? api.surveyResponses(sid) : Promise.resolve([])), [sid]));
@@ -286,10 +287,10 @@ export default function Reports() {
                   onChange={(e) => setSid(e.target.value)}
                   // Jumlah yang DIHITUNG — sama dengan "Total Responden" di bawah, yang juga
                   // mengecualikan respons yang ditolak kuota.
-                  options={list.map((s) => ({
-                    value: s.id,
-                    label: `${s.title} (${s.responses - (s.responsesDitolakKuota || 0)} respons)`,
-                  }))}
+                  options={pilihanSurvei(
+                    list,
+                    (s) => `${s.title} (${s.responses - (s.responsesDitolakKuota || 0)} respons)`,
+                  )}
                   style={{ marginBottom: 0 }}
                 />
               </div>

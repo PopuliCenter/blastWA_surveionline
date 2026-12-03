@@ -83,7 +83,6 @@ const NAV = [
   },
 ];
 
-
 function LoginPage({ onLogin }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -105,6 +104,12 @@ function LoginPage({ onLogin }) {
     }
   };
 
+  // Kaca hanya terlihat sebagai kaca bila ada yang dibiaskannya: dua cincin di belakang kartu,
+  // mengulang bentuk cincin logo Populi. Sebagian besar badannya di luar kartu, supaya bidang di
+  // belakang teks tetap tenang.
+  const cincin = { position: "absolute", borderRadius: "50%", pointerEvents: "none" };
+  const isianKaca = { background: theme.glassIsi };
+
   return (
     <div
       style={{
@@ -115,51 +120,82 @@ function LoginPage({ onLogin }) {
         alignItems: "center",
         padding: 24,
         fontFamily: fontStack,
+        overflow: "hidden",
       }}
     >
-      <div style={{ ...card, width: "100%", maxWidth: 410, padding: "36px 32px 28px" }}>
-        <div style={{ textAlign: "center", marginBottom: 26 }}>
-          <img src="/logopopuli.png" alt="Populi" style={{ height: 60, objectFit: "contain", marginBottom: 16 }} />
-          <h1 style={{ margin: "0 0 6px", fontSize: 21, fontWeight: 700, color: theme.text }}>Populi WA Platform</h1>
-          <p style={{ margin: 0, color: theme.textMuted, fontSize: 13 }}>Survei, broadcast, & automasi WhatsApp.</p>
-        </div>
-        <div onKeyDown={(e) => e.key === "Enter" && !loading && username && password && handleLogin()}>
-          <Input
-            label="Username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="Masukkan username"
-          />
-          <PasswordInput
-            label="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Masukkan password"
-            error={error}
-          />
-        </div>
-        <Button onClick={handleLogin} disabled={loading || !username || !password} style={{ width: "100%" }}>
-          {loading ? "Memverifikasi..." : "Masuk"}
-        </Button>
+      <div style={{ position: "relative", width: "100%", maxWidth: 410 }}>
+        <div
+          aria-hidden="true"
+          style={{
+            ...cincin,
+            width: 250,
+            height: 250,
+            top: -96,
+            right: -112,
+            border: `44px solid ${theme.glassOranye}`,
+          }}
+        />
+        <div
+          aria-hidden="true"
+          style={{ ...cincin, width: 300, height: 300, bottom: -118, left: -196, background: theme.glassBiru }}
+        />
         <div
           style={{
-            marginTop: 18,
-            paddingTop: 14,
-            borderTop: `1px solid ${theme.border}`,
-            fontSize: 11.5,
-            color: theme.textMuted,
-            textAlign: "center",
+            ...card,
+            position: "relative",
+            padding: "36px 32px 28px",
+            background: theme.glass,
+            border: `1px solid ${theme.glassLine}`,
+            boxShadow: theme.shadowFloat,
+            backdropFilter: "blur(22px) saturate(1.35)",
+            WebkitBackdropFilter: "blur(22px) saturate(1.35)",
           }}
         >
-          © 2026 Populi Center · v1.0.0
-          <br />
-          <span onClick={() => setLegal("privacy")} style={{ color: theme.primary, cursor: "pointer" }}>
-            Kebijakan Privasi
-          </span>
-          {" · "}
-          <span onClick={() => setLegal("terms")} style={{ color: theme.primary, cursor: "pointer" }}>
-            Syarat &amp; Ketentuan
-          </span>
+          <div style={{ textAlign: "center", marginBottom: 26 }}>
+            <img src="/logopopuli.png" alt="Populi" style={{ height: 60, objectFit: "contain", marginBottom: 16 }} />
+            <h1 style={{ margin: "0 0 6px", fontSize: 21, fontWeight: 700, color: theme.text }}>Populi WA Platform</h1>
+            <p style={{ margin: 0, color: theme.textMuted, fontSize: 13 }}>Survei, broadcast, & automasi WhatsApp.</p>
+          </div>
+          <div onKeyDown={(e) => e.key === "Enter" && !loading && username && password && handleLogin()}>
+            <Input
+              label="Username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Masukkan username"
+              style={isianKaca}
+            />
+            <PasswordInput
+              label="Password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Masukkan password"
+              style={isianKaca}
+              error={error}
+            />
+          </div>
+          <Button onClick={handleLogin} disabled={loading || !username || !password} style={{ width: "100%" }}>
+            {loading ? "Memverifikasi..." : "Masuk"}
+          </Button>
+          <div
+            style={{
+              marginTop: 18,
+              paddingTop: 14,
+              borderTop: `1px solid ${theme.glassLine}`,
+              fontSize: 11.5,
+              color: theme.textMuted,
+              textAlign: "center",
+            }}
+          >
+            © 2026 Populi Center · v1.0.0
+            <br />
+            <span onClick={() => setLegal("privacy")} style={{ color: theme.primary, cursor: "pointer" }}>
+              Kebijakan Privasi
+            </span>
+            {" · "}
+            <span onClick={() => setLegal("terms")} style={{ color: theme.primary, cursor: "pointer" }}>
+              Syarat &amp; Ketentuan
+            </span>
+          </div>
         </div>
       </div>
       {legal ? <LegalModal initialTab={legal} onClose={() => setLegal(null)} /> : null}
@@ -271,9 +307,7 @@ function Sidebar({
       </div>
       <nav style={{ flex: 1 }}>
         {NAV.map((sec) => {
-          const items = sec.items.filter(
-            (it) => canSeePage(currentUser.role, it.id),
-          );
+          const items = sec.items.filter((it) => canSeePage(currentUser.role, it.id));
           if (!items.length) return null;
           return (
             <div key={sec.group} style={{ marginBottom: mini ? 8 : 14 }}>

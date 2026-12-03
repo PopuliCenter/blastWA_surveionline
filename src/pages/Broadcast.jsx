@@ -311,7 +311,8 @@ export default function Broadcast() {
 
       {showBlast ? (
         <BlastModal
-          surveys={surveys.data || []}
+          // Survei yang diarsipkan tidak ditawarkan untuk blast baru.
+          surveys={(surveys.data || []).filter((s) => !s.diarsipkanPada)}
           segments={segments.data || []}
           templates={templates.data || []}
           onClose={() => setShowBlast(false)}

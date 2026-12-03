@@ -24,6 +24,7 @@
 ### Survei
 - **Builder pertanyaan** kaya tipe: teks, rating (skala), angka, pilihan ganda, ya/tidak, gambar.
 - **Edit & urutkan** pertanyaan kapan saja tanpa menghapus jawaban lama (update non‑destruktif).
+- **Arsip** — survei lama disisihkan ke tab Arsip, dikelompokkan per tahun dan bulan; saat ganti tahun muncul saran mengarsipkan sekali klik.
 - **Pratinjau gaya WhatsApp** — simulasikan alur tanya‑jawab + validasi sebelum live.
 - **Dua mode pengisian:**
   - **Chat bot** — tanya‑jawab per pesan, jalan di mana saja, dengan validasi & *fallback* jawaban di luar pilihan.

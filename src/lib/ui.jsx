@@ -38,6 +38,13 @@ export const theme = {
   bubbleBot: "var(--bubble-bot)",
   bubbleOut: "var(--bubble-out)",
   overlay: "var(--overlay)",
+  // Kaca buram (halaman login). Nilainya per tema di index.css, termasuk pengganti padatnya bagi
+  // pemakai yang meminta transparansi dikurangi.
+  glass: "var(--glass)",
+  glassLine: "var(--glass-line)",
+  glassIsi: "var(--glass-isi)",
+  glassBiru: "var(--glass-biru)",
+  glassOranye: "var(--glass-oranye)",
   shadowFloat: "var(--shadow-float)",
 };
 
@@ -367,6 +374,21 @@ export function Icon({ name, size = 18 }) {
         ])}
       </svg>
     ),
+    archive: (
+      <svg {...c}>
+        <rect x="3" y="4" width="18" height="5" rx="1" />
+        <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9" />
+        <line x1="10" y1="13" x2="14" y2="13" />
+      </svg>
+    ),
+    unarchive: (
+      <svg {...c}>
+        <rect x="3" y="4" width="18" height="5" rx="1" />
+        <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9" />
+        <polyline points="9.5 14.5 12 12 14.5 14.5" />
+        <line x1="12" y1="12" x2="12" y2="17" />
+      </svg>
+    ),
     copy: (
       <svg {...c}>
         <rect x="9" y="9" width="12" height="12" rx="2" />
@@ -565,15 +587,25 @@ export function Textarea({ label, error, hint, ...props }) {
 // `hint` disertakan seperti pada Input. Tanpa itu, prop hint yang diteruskan pemanggil
 // bocor ke elemen <select> sebagai atribut DOM tak dikenal: keterangannya tidak pernah
 // tampil, dan React memperingatkannya di konsol — dua gejala yang mudah terlewat.
+// Butir berisi `options` menjadi kelompok berjudul: { label: "Arsip 2026", options: [...] }.
 export function Select({ label, error, hint, options, ...props }) {
+  const butir = (o) => (
+    <option key={o.value} value={o.value}>
+      {o.label}
+    </option>
+  );
   return (
     <Field label={label} error={error} hint={hint}>
       <select {...props} style={{ ...inputStyle(error), cursor: "pointer", ...(props.style || {}) }}>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
+        {options.map((o) =>
+          o.options ? (
+            <optgroup key={`kelompok-${o.label}`} label={o.label}>
+              {o.options.map(butir)}
+            </optgroup>
+          ) : (
+            butir(o)
+          ),
+        )}
       </select>
     </Field>
   );

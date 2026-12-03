@@ -361,10 +361,26 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
     }
     const survey = await prisma.survey.update({
       where: { id },
-      data: dataSurvei(data),
+      // Survei yang dijalankan lagi tidak boleh tersembunyi di arsip.
+      data: { ...dataSurvei(data), ...(data.status === "active" ? { diarsipkanPada: null } : {}) },
       include: { questions: { orderBy: { order: "asc" } } },
     });
     return survey;
+  });
+
+  // Arsipkan / keluarkan dari arsip, satu atau banyak sekaligus. Survei yang berjalan dilewati —
+  // diperiksa di kueri yang sama, jadi survei yang baru saja diaktifkan orang lain tidak ikut.
+  app.post("/api/surveys/arsip", async (req, reply) => {
+    const parsed = z.object({ ids: z.array(z.string()).min(1).max(500), arsip: z.boolean() }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Pilih survei yang akan diarsipkan." });
+    const { ids, arsip } = parsed.data;
+    const r = await prisma.survey.updateMany({
+      where: arsip
+        ? { id: { in: ids }, status: { not: "active" }, diarsipkanPada: null }
+        : { id: { in: ids }, diarsipkanPada: { not: null } },
+      data: { diarsipkanPada: arsip ? new Date() : null },
+    });
+    return { ok: true, jumlah: r.count };
   });
 
   // Gandakan survei sebagai draf baru — pertanyaan dan pengaturannya ikut, respons tidak.

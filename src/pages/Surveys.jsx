@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { confirmDialog } from "../lib/confirm";
 import { statusSurvei } from "../lib/labelStatus";
+import { kelompokkanArsip, layakDiarsipkan } from "../lib/arsipSurvei";
 import {
   PageHeader,
   Card,
@@ -13,6 +14,8 @@ import {
   Loading,
   Empty,
   Pagination,
+  Tabs,
+  Icon,
   useLoader,
   useIsMobile,
   theme,
@@ -61,7 +64,18 @@ export default function Surveys() {
       /* mode privat / penyimpanan diblokir — pilihannya cukup berlaku untuk sesi ini */
     }
   };
-  const semua = useMemo(() => data || [], [data]);
+  // "utama" | "arsip". Arsip hanya soal tampilan: survei yang disisihkan tetap punya respons, ekspor,
+  // dan balasan "survei berakhir" seperti biasa.
+  const [tab, setTab] = useState("utama");
+  const [tahunDitutup, setTahunDitutup] = useState(() => new Set());
+  const [kabar, setKabar] = useState("");
+  const seluruhnya = useMemo(() => data || [], [data]);
+  const semua = useMemo(
+    () => seluruhnya.filter((s) => Boolean(s.diarsipkanPada) === (tab === "arsip")),
+    [seluruhnya, tab],
+  );
+  const jumlahArsip = seluruhnya.filter((s) => s.diarsipkanPada).length;
+  const saranArsip = useMemo(() => layakDiarsipkan(seluruhnya), [seluruhnya]);
 
   // Penyaringan di klien: jumlah survei dihitung lusinan, bukan ribuan seperti kontak,
   // jadi memindahkannya ke server hanya menambah perjalanan tanpa menambah kecepatan.
@@ -116,6 +130,17 @@ export default function Surveys() {
       );
       setModal(baru);
     }).finally(() => setMenggandakan(false));
+  };
+  const arsipkan = (daftar, arsip) => {
+    setKabar("");
+    return run(async () => {
+      const { jumlah } = await api.arsipSurvei(
+        daftar.map((s) => s.id),
+        arsip,
+      );
+      const apa = daftar.length === 1 ? `"${daftar[0].title}"` : `${jumlah} survei`;
+      setKabar(arsip ? `${apa} dipindahkan ke tab Arsip.` : `${apa} dikembalikan ke daftar utama.`);
+    });
   };
   const delSurvey = async (s) => {
     const withResp = s.responses ? ` beserta ${s.responses} respons yang sudah masuk` : "";
@@ -207,11 +232,125 @@ export default function Surveys() {
         onClick={() => gandakan(s)}
         disabled={menggandakan}
       />
+      {/* Survei yang berjalan tidak bisa diarsipkan: tersembunyi padahal masih menerima responden. */}
+      {s.status !== "active" ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={s.diarsipkanPada ? "unarchive" : "archive"}
+          title={s.diarsipkanPada ? "Keluarkan dari arsip" : "Arsipkan survei"}
+          onClick={() => arsipkan([s], !s.diarsipkanPada)}
+        />
+      ) : null}
       {/* Tanpa marginLeft:"auto" — di baris flex-wrap, margin auto menyerap seluruh sisa
           ruang sehingga tombol ini terdorong ke baris kedua padahal sebenarnya masih muat. */}
       <Button variant="danger" size="sm" icon="trash" title="Hapus survei" onClick={() => delSurvey(s)} />
     </>
   );
+
+  // Dipakai daftar utama maupun tiap bulan di arsip.
+  const daftarSurvei = (surveys) =>
+    tampilan === "daftar" ? (
+      <Card pad={0}>
+        {surveys.map((s, i) => (
+          <div
+            key={s.id}
+            style={{
+              display: "flex",
+              gap: 14,
+              alignItems: "center",
+              flexWrap: "wrap",
+              padding: "14px 18px",
+              borderTop: i ? `1px solid ${theme.border}` : "none",
+              minWidth: 0,
+            }}
+          >
+            {/* flex-basis 320px: di layar lebar blok teks dan tombol berbagi satu baris,
+                    di layar sempit tombol turun sendiri tanpa perlu media query. */}
+            <div style={{ flex: "1 1 320px", minWidth: 0 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", minWidth: 0 }}>
+                {/* Membungkus, TIDAK dipotong dengan elipsis. Judul survei di sini nyaris
+                        seragam dan yang membedakannya ada di EKOR ("… 1-5 Oktober 2026");
+                        elipsis memotong tepat bagian itu, sehingga di layar sempit semua
+                        survei terbaca sama. Dibatasi dua baris supaya tinggi baris tetap. */}
+                <span
+                  title={s.title}
+                  style={{
+                    fontWeight: 700,
+                    fontSize: 15,
+                    color: theme.text,
+                    minWidth: 0,
+                    lineHeight: 1.35,
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                  }}
+                >
+                  {s.title}
+                </span>
+                {badgeSurvei(s)}
+              </div>
+              <div
+                title={s.description || undefined}
+                style={{
+                  color: theme.textMuted,
+                  fontSize: 12.5,
+                  marginTop: 4,
+                  minWidth: 0,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {ringkasanSurvei(s)}
+                {s.description ? ` • ${s.description}` : ""}
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{aksiSurvei(s)}</div>
+          </div>
+        ))}
+      </Card>
+    ) : (
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(310px,1fr))", gap: 16 }}>
+        {surveys.map((s) => (
+          <Card
+            key={s.id}
+            style={{ display: "flex", flexDirection: "column" }}
+            bodyStyle={{ display: "flex", flexDirection: "column", flex: 1 }}
+          >
+            {/* Judul memakai lebar penuh; badge turun ke bawahnya supaya judul panjang
+                    tidak terdesak jadi banyak baris. */}
+            <div style={{ fontWeight: 700, fontSize: 15.5, color: theme.text, lineHeight: 1.35 }}>{s.title}</div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>{badgeSurvei(s)}</div>
+            {s.description ? (
+              /* Dibatasi 2 baris — deskripsi panjang membuat tinggi kartu tak terduga,
+                     dan seluruh baris grid ikut memanjang mengikuti yang tertinggi. */
+              <div
+                title={s.description}
+                style={{
+                  color: theme.textMuted,
+                  fontSize: 12.5,
+                  marginTop: 8,
+                  lineHeight: 1.5,
+                  display: "-webkit-box",
+                  WebkitLineClamp: 2,
+                  WebkitBoxOrient: "vertical",
+                  overflow: "hidden",
+                }}
+              >
+                {s.description}
+              </div>
+            ) : null}
+            <div style={{ color: theme.textMuted, fontSize: 12, marginTop: 8 }}>{ringkasanSurvei(s)}</div>
+            {/* marginTop auto → baris tombol menempel di dasar kartu, sejajar antar kartu */}
+            <div style={{ display: "flex", gap: 8, marginTop: "auto", paddingTop: 12, flexWrap: "wrap" }}>
+              {aksiSurvei(s)}
+            </div>
+          </Card>
+        ))}
+      </div>
+    );
 
   return (
     <div>
@@ -232,6 +371,39 @@ export default function Surveys() {
       />
       {guideOpen ? <SurveyGuide /> : null}
       <Notice>{error || err}</Notice>
+
+      <Notice kind="success">{kabar}</Notice>
+
+      {jumlahArsip || tab === "arsip" ? (
+        <Tabs
+          style={{ marginBottom: 14 }}
+          active={tab}
+          onChange={(t) => {
+            setTab(t);
+            setStatus("");
+            setHalaman(1);
+            setKabar("");
+          }}
+          tabs={[
+            { id: "utama", label: `Survei (${seluruhnya.length - jumlahArsip})` },
+            { id: "arsip", label: `Arsip (${jumlahArsip})` },
+          ]}
+        />
+      ) : null}
+
+      {tab === "utama" && saranArsip.length ? (
+        <Card style={{ marginBottom: 16 }} pad={14}>
+          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+            <div style={{ flex: "1 1 320px", minWidth: 0, fontSize: 13, color: theme.text, lineHeight: 1.55 }}>
+              <strong>{saranArsip.length} survei dari tahun lalu sudah ditutup.</strong> Pindahkan ke Arsip supaya
+              daftar ini tidak menumpuk. Respons dan laporannya tetap bisa dibuka, dan bisa dikembalikan kapan saja.
+            </div>
+            <Button variant="secondary" size="sm" icon="archive" onClick={() => arsipkan(saranArsip, true)}>
+              Arsipkan semua
+            </Button>
+          </div>
+        </Card>
+      ) : null}
 
       {semua.length ? (
         <Card style={{ marginBottom: 16 }} pad={14}>
@@ -261,7 +433,7 @@ export default function Surveys() {
               }}
               options={[
                 { value: "", label: `Semua status (${semua.length})` },
-                { value: "active", label: "Berjalan" },
+                ...(tab === "arsip" ? [] : [{ value: "active", label: "Berjalan" }]),
                 { value: "draft", label: "Draf" },
                 { value: "closed", label: "Ditutup" },
               ]}
@@ -286,123 +458,84 @@ export default function Surveys() {
 
       {loading ? (
         <Loading />
+      ) : tab === "arsip" && tersaring.length ? (
+        <div style={{ display: "grid", gap: 14, gridTemplateColumns: "minmax(0,1fr)" }}>
+          {kelompokkanArsip(tersaring).map((t) => {
+            // Saat mencari, semua tahun terbuka: hasil yang tersembunyi di balik lipatan terbaca
+            // seperti tidak ditemukan.
+            const buka = Boolean(cari.trim() || status) || !tahunDitutup.has(t.tahun);
+            return (
+              <section key={t.tahun}>
+                <button
+                  type="button"
+                  aria-expanded={buka}
+                  onClick={() =>
+                    setTahunDitutup((x) => {
+                      const n = new Set(x);
+                      if (n.has(t.tahun)) n.delete(t.tahun);
+                      else n.add(t.tahun);
+                      return n;
+                    })
+                  }
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    width: "100%",
+                    padding: "10px 14px",
+                    border: `1px solid ${theme.border}`,
+                    borderRadius: 11,
+                    background: theme.surfaceAlt,
+                    color: theme.text,
+                    cursor: "pointer",
+                    textAlign: "left",
+                  }}
+                >
+                  <Icon name={buka ? "up" : "down"} size={16} />
+                  <strong style={{ fontSize: 15 }}>{t.tahun || "Tanpa tanggal"}</strong>
+                  <span style={{ color: theme.textMuted, fontSize: 12.5 }}>{t.jumlah} survei</span>
+                </button>
+                {buka
+                  ? t.bulan.map((b) => (
+                      <div key={b.bulan} style={{ marginTop: 12 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.textMuted, margin: "0 0 8px 4px" }}>
+                          {b.nama}
+                        </div>
+                        {daftarSurvei(b.survei)}
+                      </div>
+                    ))
+                  : null}
+              </section>
+            );
+          })}
+        </div>
       ) : surveys.length ? (
-        tampilan === "daftar" ? (
-          <Card pad={0}>
-            {surveys.map((s, i) => (
-              <div
-                key={s.id}
-                style={{
-                  display: "flex",
-                  gap: 14,
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  padding: "14px 18px",
-                  borderTop: i ? `1px solid ${theme.border}` : "none",
-                  minWidth: 0,
-                }}
-              >
-                {/* flex-basis 320px: di layar lebar blok teks dan tombol berbagi satu baris,
-                    di layar sempit tombol turun sendiri tanpa perlu media query. */}
-                <div style={{ flex: "1 1 320px", minWidth: 0 }}>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", minWidth: 0 }}>
-                    {/* Membungkus, TIDAK dipotong dengan elipsis. Judul survei di sini nyaris
-                        seragam dan yang membedakannya ada di EKOR ("… 1-5 Oktober 2026");
-                        elipsis memotong tepat bagian itu, sehingga di layar sempit semua
-                        survei terbaca sama. Dibatasi dua baris supaya tinggi baris tetap. */}
-                    <span
-                      title={s.title}
-                      style={{
-                        fontWeight: 700,
-                        fontSize: 15,
-                        color: theme.text,
-                        minWidth: 0,
-                        lineHeight: 1.35,
-                        display: "-webkit-box",
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: "vertical",
-                        overflow: "hidden",
-                      }}
-                    >
-                      {s.title}
-                    </span>
-                    {badgeSurvei(s)}
-                  </div>
-                  <div
-                    title={s.description || undefined}
-                    style={{
-                      color: theme.textMuted,
-                      fontSize: 12.5,
-                      marginTop: 4,
-                      minWidth: 0,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {ringkasanSurvei(s)}
-                    {s.description ? ` • ${s.description}` : ""}
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{aksiSurvei(s)}</div>
-              </div>
-            ))}
-          </Card>
-        ) : (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(310px,1fr))", gap: 16 }}>
-            {surveys.map((s) => (
-              <Card
-                key={s.id}
-                style={{ display: "flex", flexDirection: "column" }}
-                bodyStyle={{ display: "flex", flexDirection: "column", flex: 1 }}
-              >
-                {/* Judul memakai lebar penuh; badge turun ke bawahnya supaya judul panjang
-                    tidak terdesak jadi banyak baris. */}
-                <div style={{ fontWeight: 700, fontSize: 15.5, color: theme.text, lineHeight: 1.35 }}>{s.title}</div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>{badgeSurvei(s)}</div>
-                {s.description ? (
-                  /* Dibatasi 2 baris — deskripsi panjang membuat tinggi kartu tak terduga,
-                     dan seluruh baris grid ikut memanjang mengikuti yang tertinggi. */
-                  <div
-                    title={s.description}
-                    style={{
-                      color: theme.textMuted,
-                      fontSize: 12.5,
-                      marginTop: 8,
-                      lineHeight: 1.5,
-                      display: "-webkit-box",
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: "vertical",
-                      overflow: "hidden",
-                    }}
-                  >
-                    {s.description}
-                  </div>
-                ) : null}
-                <div style={{ color: theme.textMuted, fontSize: 12, marginTop: 8 }}>{ringkasanSurvei(s)}</div>
-                {/* marginTop auto → baris tombol menempel di dasar kartu, sejajar antar kartu */}
-                <div style={{ display: "flex", gap: 8, marginTop: "auto", paddingTop: 12, flexWrap: "wrap" }}>
-                  {aksiSurvei(s)}
-                </div>
-              </Card>
-            ))}
-          </div>
-        )
+        daftarSurvei(surveys)
       ) : semua.length ? (
         <Card>
-          <Empty
-            icon="search"
-            title="Tidak ada survei yang cocok"
-            note="Ubah kata pencarian atau pilih status lain."
-          />
+          <Empty icon="search" title="Tidak ada survei yang cocok" note="Ubah kata pencarian atau pilih status lain." />
         </Card>
       ) : (
         <Card>
-          <Empty icon="survey" title="Belum ada survei" note="Buat survei lalu kirim lewat Broadcast." />
+          {tab === "arsip" ? (
+            <Empty
+              icon="archive"
+              title="Arsip kosong"
+              note="Tekan ikon arsip pada survei yang sudah ditutup untuk menyisihkannya ke sini."
+            />
+          ) : jumlahArsip ? (
+            <Empty
+              icon="survey"
+              title="Semua survei sudah diarsipkan"
+              note="Buat survei baru, atau buka tab Arsip untuk melihat yang lama."
+            />
+          ) : (
+            <Empty icon="survey" title="Belum ada survei" note="Buat survei lalu kirim lewat Broadcast." />
+          )}
         </Card>
       )}
 
-      {tersaring.length > PER_HALAMAN ? (
+      {tab === "utama" && tersaring.length > PER_HALAMAN ? (
         <Card pad={0} style={{ marginTop: 16 }}>
           <Pagination
             page={curPage}
