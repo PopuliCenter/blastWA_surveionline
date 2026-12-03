@@ -53,6 +53,8 @@ export const theme = {
   melayangTebal: "var(--melayang-tebal)", // modal, laci & kepala ponsel: pekat, ada isi di baliknya
   garisMelayang: "var(--garis-melayang)",
   bilah: "var(--bilah)", // bilah lengket di atas isi yang bergulir
+  kartu: "var(--kartu)", // kartu isi: sedikit tembus cahaya latar, tanpa blur
+  garisKartu: "var(--garis-kartu)",
   kartuRingkas: "var(--kartu-ringkas)", // kartu angka — tanpa blur
   bayangMelayang: "var(--bayang-melayang)",
 };
@@ -62,15 +64,16 @@ export const theme = {
 export const buram = { backdropFilter: "var(--buram)", WebkitBackdropFilter: "var(--buram)" };
 
 // ===== Mode gelap =====
-// Bawaannya mengikuti sistem; pilihan pemakai disimpan dan menang atas sistem.
+// Bawaannya gelap; "ikut sistem" adalah pilihan yang disimpan seperti yang lain. Bawaan ini juga
+// tertulis di skrip index.html, yang memasangnya sebelum React dimuat — ubah keduanya.
 const KUNCI_TEMA = "populi.tema";
 
 export function temaTersimpan() {
   try {
     const v = localStorage.getItem(KUNCI_TEMA);
-    return v === "dark" || v === "light" ? v : "sistem";
+    return v === "light" || v === "sistem" ? v : "dark";
   } catch {
-    return "sistem";
+    return "dark";
   }
 }
 
@@ -80,22 +83,21 @@ export function pasangTema(mode) {
   if (mode === "dark" || mode === "light") el.setAttribute("data-theme", mode);
   else el.removeAttribute("data-theme"); // tanpa atribut → media query sistem yang berlaku
   try {
-    if (mode === "sistem") localStorage.removeItem(KUNCI_TEMA);
-    else localStorage.setItem(KUNCI_TEMA, mode);
+    localStorage.setItem(KUNCI_TEMA, mode);
   } catch {
     /* mode privat — pilihannya cukup berlaku untuk sesi ini */
   }
 }
 
 // ===== Gaya tampilan: standar | kaca =====
-// Dipasang sedini mungkin oleh skrip di index.html; kuncinya harus sama.
+// Dipasang sedini mungkin oleh skrip di index.html; kunci dan bawaannya (kaca) harus sama.
 const KUNCI_GAYA = "populi.gaya";
 
 export function gayaTersimpan() {
   try {
-    return localStorage.getItem(KUNCI_GAYA) === "kaca" ? "kaca" : "standar";
+    return localStorage.getItem(KUNCI_GAYA) === "standar" ? "standar" : "kaca";
   } catch {
-    return "standar";
+    return "kaca";
   }
 }
 
@@ -104,8 +106,7 @@ export function pasangGaya(gaya) {
   if (gaya === "kaca") el.setAttribute("data-gaya", "kaca");
   else el.removeAttribute("data-gaya");
   try {
-    if (gaya === "kaca") localStorage.setItem(KUNCI_GAYA, "kaca");
-    else localStorage.removeItem(KUNCI_GAYA);
+    localStorage.setItem(KUNCI_GAYA, gaya);
   } catch {
     /* mode privat — pilihannya cukup berlaku untuk sesi ini */
   }
@@ -116,10 +117,10 @@ export function pasangGaya(gaya) {
 // terbaca sebagai stiker yang ditempel. Ketiganya sengaja nyaris tak terlihat sendiri-sendiri
 // — yang dicari kedalaman, bukan efek.
 export const card = {
-  background: theme.surface,
-  border: `1px solid ${theme.border}`,
+  background: theme.kartu,
+  border: `1px solid ${theme.garisKartu}`,
   borderRadius: 14,
-  boxShadow: "var(--shadow-card)",
+  boxShadow: "var(--bayang-kartu)",
 };
 
 export const fontStack = "'Inter','Segoe UI',system-ui,sans-serif";

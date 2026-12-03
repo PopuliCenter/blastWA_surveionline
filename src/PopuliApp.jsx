@@ -258,8 +258,9 @@ function Sidebar({
         top: 0,
         height: "100vh",
         boxSizing: "border-box",
-        overflowY: "auto",
-        overflowX: "hidden",
+        // Hanya daftar menu yang bergulir (lihat <nav>): nama, tema, gaya, dan Keluar harus selalu
+        // terlihat, termasuk di layar pendek.
+        overflow: "hidden",
         display: "flex",
         flexDirection: "column",
         transition: "width .16s ease",
@@ -315,7 +316,7 @@ function Sidebar({
           </button>
         ) : null}
       </div>
-      <nav style={{ flex: 1 }}>
+      <nav style={mobile ? { flex: 1 } : { flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" }}>
         {NAV.map((sec) => {
           const items = sec.items.filter((it) => canSeePage(currentUser.role, it.id));
           if (!items.length) return null;

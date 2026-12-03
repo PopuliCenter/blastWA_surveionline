@@ -15,11 +15,15 @@
       // pemakai yang memilih gelap sementara sistemnya terang akan melihat kilatan putih
       // di tiap muat halaman — kecil, tapi persis jenis detail yang membuat aplikasi
       // terasa belum jadi. Sengaja ditulis tanpa modul dan tanpa dependensi.
+      // Bawaannya gelap dan kaca; pilihan yang tersimpan menang (ui.jsx: temaTersimpan, gayaTersimpan).
+      var tema = "dark";
+      var gaya = "kaca";
       try {
-        var t = localStorage.getItem("populi.tema");
-        if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
-        if (localStorage.getItem("populi.gaya") === "kaca") document.documentElement.setAttribute("data-gaya", "kaca");
+        tema = localStorage.getItem("populi.tema") || tema;
+        gaya = localStorage.getItem("populi.gaya") || gaya;
       } catch (e) {}
+      if (tema !== "sistem") document.documentElement.setAttribute("data-theme", tema === "light" ? "light" : "dark");
+      if (gaya !== "standar") document.documentElement.setAttribute("data-gaya", "kaca");
     </script>
   </head>
   <body>

@@ -170,9 +170,11 @@
    Terpisah dari terang/gelap: data-gaya="kaca" pada <html> bekerja di kedua tema. Tanpa atribut itu,
    semua token di bawah menunjuk warna padat yang sudah ada, jadi tampilan standar tidak berubah.
 
-   Kaca hanya untuk lapisan yang MENGAMBANG — sidebar, bilah lengket, modal, laci ponsel — ditambah
-   kartu angka ringkasan tanpa blur. Tabel, daftar, isi Chat, dan kolom isian tetap padat: dibaca
-   lama, dan blur di puluhan kartu membuat gulir tersendat. */
+   Blur hanya untuk lapisan yang MENGAMBANG — bilah lengket, latar modal, laci ponsel. Sidebar dan
+   kartu cukup tembus cahaya TANPA blur: yang ada di baliknya hanya cahaya latar yang memang sudah
+   kabur, dan blur di puluhan kartu membuat gulir tersendat. Kolom isian tetap padat.
+
+   Bawaannya kaca; lihat index.html. */
 :root {
   --latar: var(--bg);
   --melayang: var(--surface);
@@ -180,6 +182,9 @@
   --garis-melayang: var(--border);
   --bilah: var(--bg);
   --buram: none;
+  --kartu: var(--surface);
+  --garis-kartu: var(--border);
+  --bayang-kartu: var(--shadow-card);
   --kartu-ringkas: var(--surface);
   --bayang-melayang: var(--shadow-card);
 }
@@ -188,11 +193,15 @@
   --latar: transparent;
   --buram: blur(18px) saturate(1.4);
   --melayang: rgba(255, 255, 255, 0.6);
-  /* Modal berisi formulir berlapis di atas halaman yang digelapkan, jadi jauh lebih pekat. */
-  --melayang-tebal: rgba(255, 255, 255, 0.9);
+  /* Lapisan yang punya ISI di baliknya (modal, bilah lengket) cukup pekat untuk terbaca walau blur-nya
+     tidak jalan — peramban lama, atau akselerasi grafis dimatikan. */
+  --melayang-tebal: rgba(255, 255, 255, 0.95);
   --garis-melayang: rgba(255, 255, 255, 0.9);
-  --bilah: rgba(245, 247, 251, 0.8);
-  --kartu-ringkas: rgba(255, 255, 255, 0.72);
+  --bilah: rgba(245, 247, 251, 0.91);
+  --kartu: rgba(255, 255, 255, 0.82);
+  --garis-kartu: rgba(255, 255, 255, 0.95);
+  --bayang-kartu: inset 0 1px 0 rgba(255, 255, 255, 0.95), var(--shadow-card);
+  --kartu-ringkas: rgba(255, 255, 255, 0.66);
   --bayang-melayang: inset 0 1px 0 rgba(255, 255, 255, 0.9), var(--shadow-float);
   --overlay: rgba(15, 23, 42, 0.3);
   /* Teks sekunder diperdalam: di atas cahaya latar, abu standar jatuh di bawah 4.5:1. */
@@ -202,30 +211,36 @@
 }
 
 :root[data-gaya="kaca"][data-theme="dark"] {
-  --melayang: rgba(18, 26, 42, 0.55);
-  --melayang-tebal: rgba(18, 26, 42, 0.88);
+  --melayang: rgba(18, 26, 42, 0.46);
+  --melayang-tebal: rgba(18, 26, 42, 0.95);
   --garis-melayang: rgba(255, 255, 255, 0.13);
-  --bilah: rgba(11, 17, 32, 0.76);
-  --kartu-ringkas: rgba(26, 35, 53, 0.62);
+  --bilah: rgba(11, 17, 32, 0.9);
+  --kartu: rgba(18, 26, 42, 0.74);
+  --garis-kartu: rgba(148, 178, 230, 0.17);
+  --bayang-kartu: inset 0 1px 0 rgba(255, 255, 255, 0.07), var(--shadow-card);
+  --kartu-ringkas: rgba(26, 35, 53, 0.55);
   --bayang-melayang: inset 0 1px 0 rgba(255, 255, 255, 0.1), var(--shadow-float);
   --overlay: rgba(2, 6, 16, 0.55);
   --text-muted: #a3b1c6;
-  --cahaya-biru: rgba(47, 111, 214, 0.34);
-  --cahaya-oranye: rgba(232, 97, 28, 0.26);
+  --cahaya-biru: rgba(47, 111, 214, 0.46);
+  --cahaya-oranye: rgba(232, 97, 28, 0.34);
 }
 
 @media (prefers-color-scheme: dark) {
   :root[data-gaya="kaca"]:not([data-theme="light"]) {
-    --melayang: rgba(18, 26, 42, 0.55);
-    --melayang-tebal: rgba(18, 26, 42, 0.88);
+    --melayang: rgba(18, 26, 42, 0.46);
+    --melayang-tebal: rgba(18, 26, 42, 0.95);
     --garis-melayang: rgba(255, 255, 255, 0.13);
-    --bilah: rgba(11, 17, 32, 0.76);
-    --kartu-ringkas: rgba(26, 35, 53, 0.62);
+    --bilah: rgba(11, 17, 32, 0.9);
+    --kartu: rgba(18, 26, 42, 0.74);
+    --garis-kartu: rgba(148, 178, 230, 0.17);
+    --bayang-kartu: inset 0 1px 0 rgba(255, 255, 255, 0.07), var(--shadow-card);
+    --kartu-ringkas: rgba(26, 35, 53, 0.55);
     --bayang-melayang: inset 0 1px 0 rgba(255, 255, 255, 0.1), var(--shadow-float);
     --overlay: rgba(2, 6, 16, 0.55);
     --text-muted: #a3b1c6;
-    --cahaya-biru: rgba(47, 111, 214, 0.34);
-    --cahaya-oranye: rgba(232, 97, 28, 0.26);
+    --cahaya-biru: rgba(47, 111, 214, 0.46);
+    --cahaya-oranye: rgba(232, 97, 28, 0.34);
   }
 }
 
@@ -257,6 +272,9 @@
     --garis-melayang: var(--border);
     --bilah: var(--bg);
     --buram: none;
+    --kartu: var(--surface);
+    --garis-kartu: var(--border);
+    --bayang-kartu: var(--shadow-card);
     --kartu-ringkas: var(--surface);
   }
 }
