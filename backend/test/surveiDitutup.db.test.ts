@@ -215,7 +215,7 @@ describe.skipIf(!URL_UJI)("survei yang sudah ditutup", () => {
       },
     });
     blastDibuat.push(b.id);
-    await kirim(hp, "halo");
+    await kirim(hp, "halo, mau tanya");
     expect(teksKe(hp)).toEqual(["Jawaban AI"]);
     expect(await prisma.surveyResponse.count({ where: { surveyId: s.id } })).toBe(0);
   });

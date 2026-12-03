@@ -394,6 +394,7 @@ model AutoReplyRule {
 model BotConfig {
   id                   String   @id // singleton: "default"
   diamTanpaSurveiAktif Boolean  @default(false)
+  balasanSapaan        Json     @default("{}") // lihat services/balasanSapaan.ts
   updatedAt            DateTime @updatedAt
 }
 

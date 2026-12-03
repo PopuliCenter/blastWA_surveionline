@@ -172,6 +172,9 @@ export const api = {
   deleteAutoReply: (id) => request(`/api/auto-replies/${id}`, { method: "DELETE" }),
   modeBot: () => request("/api/mode-bot"),
   simpanModeBot: (data) => request("/api/mode-bot", { method: "PUT", body: data }),
+  balasanSapaan: () => request("/api/balasan-sapaan"),
+  simpanBalasanSapaan: (data) => request("/api/balasan-sapaan", { method: "PUT", body: data }),
+  saranSapaan: () => request("/api/balasan-sapaan/saran"),
 
   // AI Agent
   getAiAgent: () => request("/api/ai-agent"),

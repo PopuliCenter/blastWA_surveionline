@@ -19,6 +19,7 @@ import {
   theme,
 } from "../lib/ui";
 import { AutoReplyPresetPicker } from "./autoreply/PresetPicker";
+import { KartuSapaan } from "./autoreply/KartuSapaan";
 
 const MATCH_LABEL = { contains: "mengandung", exact: "sama persis", starts: "diawali" };
 
@@ -160,11 +161,12 @@ export default function AutoReply() {
         ]}
       />
       <KartuModeBot />
+      <KartuSapaan rules={rules} />
       <Notice>{error || err}</Notice>
       <Notice kind="success">{note}</Notice>
       <Notice kind="info">
         Aturan dicek saat pesan masuk yang TIDAK sedang dalam alur survei. Prioritas lebih tinggi dicek dulu. Jika tak
-        ada yang cocok dan Agen AI aktif, AI yang menjawab.
+        ada yang cocok, sapaan dijawab balasan sapaan di atas, dan selebihnya dijawab Agen AI bila aktif.
       </Notice>
       {loading ? (
         <Loading />
