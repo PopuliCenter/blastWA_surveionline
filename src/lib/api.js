@@ -80,6 +80,12 @@ export const api = {
   bulkDeleteResponses: (ids) => request("/api/surveys/responses/bulk-delete", { method: "POST", body: { ids } }),
   surveyFlowJson: (id) => request(`/api/surveys/${id}/flow-json`),
 
+  // Bahan Story: tautan berpenanda per pemasang story
+  listStory: () => request("/api/story"),
+  buatStory: (data) => request("/api/story", { method: "POST", body: data }),
+  hapusStory: (surveyId, kata) => request("/api/story/hapus", { method: "POST", body: { surveyId, kata } }),
+  qrStory: (teks) => request(`/api/story/qr?teks=${encodeURIComponent(teks)}`),
+
   // Segments
   listSegments: () => request("/api/segments"),
   createSegment: (data) => request("/api/segments", { method: "POST", body: data }),

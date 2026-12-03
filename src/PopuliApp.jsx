@@ -28,6 +28,7 @@ const Contacts = lazy(() => import("./pages/Contacts"));
 const Chat = lazy(() => import("./pages/Chat"));
 const Broadcast = lazy(() => import("./pages/Broadcast"));
 const Templates = lazy(() => import("./pages/Templates"));
+const Story = lazy(() => import("./pages/Story"));
 const Surveys = lazy(() => import("./pages/Surveys"));
 const Reports = lazy(() => import("./pages/Reports"));
 const AutoReply = lazy(() => import("./pages/AutoReply"));
@@ -56,7 +57,7 @@ const NAV = [
       { id: "chat", label: "Chat", icon: "chat" },
       { id: "broadcast", label: "Broadcast", icon: "broadcast" },
       { id: "templates", label: "Template", icon: "template" },
-      { id: "story", label: "WA Story", icon: "story", soon: true },
+      { id: "story", label: "Bahan Story", icon: "story" },
     ],
   },
   {
@@ -639,14 +640,7 @@ export default function PopuliApp() {
       chat: <Chat readOnly={currentUser?.role === "viewer"} />,
       broadcast: <Broadcast />,
       templates: <Templates />,
-      story: (
-        <ComingSoon
-          title="WA Story"
-          icon="story"
-          desc="Posting status/story WhatsApp Business langsung dari dashboard."
-          features={["Jadwal story", "Story ke banyak akun"]}
-        />
-      ),
+      story: <Story />,
       surveys: <Surveys />,
       reports: <Reports />,
       autoreply: <AutoReply />,

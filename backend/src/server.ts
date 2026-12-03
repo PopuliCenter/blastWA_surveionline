@@ -8,6 +8,7 @@ import { loadProviders } from "./providers/registry.js";
 import { authRoutes } from "./routes/auth.js";
 import { surveyRoutes } from "./routes/surveys.js";
 import { petaRoutes } from "./routes/peta.js";
+import { storyRoutes } from "./routes/story.js";
 import { mediaRoutes } from "./routes/media.js";
 import { segmentRoutes } from "./routes/segments.js";
 import { blastRoutes } from "./routes/blasts.js";
@@ -99,6 +100,7 @@ async function main() {
   await app.register(vendorRoutes);
   await app.register(reportRoutes);
   await app.register(petaRoutes);
+  await app.register(storyRoutes);
   await app.register(mediaRoutes);
   await app.register(userRoutes);
   await app.register(contactRoutes);
