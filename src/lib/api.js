@@ -160,11 +160,18 @@ export const api = {
   bulkDeleteConversations: (ids) => request("/api/conversations/bulk-delete", { method: "POST", body: { ids } }),
 
   // Chat
-  conversations: () => request("/api/conversations"),
-  // Versi ber-halaman + pencarian server (amplop { items, total, counts, page, pageSize }).
-  conversationsPage: ({ page = 1, search = "" } = {}) =>
-    request(`/api/conversations?page=${page}${search ? `&search=${encodeURIComponent(search)}` : ""}`),
-  contactMessages: (id) => request(`/api/contacts/${id}/messages`),
+  // Angka seluruh kotak masuk: { all, reply, unread, active, resolved }.
+  conversationsRingkas: () => request("/api/conversations/ringkas"),
+  // Amplop { items, total, counts, terbuka, page, pageSize }. Saringan, pencarian, dan urutan
+  // dikerjakan server. `buka` = id percakapan yang sedang dibuka di layar.
+  conversationsPage: ({ page = 1, search = "", filter = "all", urut = "terbaru", buka = "" } = {}) => {
+    const q = new URLSearchParams({ page, filter, urut });
+    if (search) q.set("search", search);
+    if (buka) q.set("buka", buka);
+    return request(`/api/conversations?${q}`);
+  },
+  contactMessages: (id, batas = 200) => request(`/api/contacts/${id}/messages?batas=${batas}`),
+  contactSurveys: (id) => request(`/api/contacts/${id}/survei`),
   // Gambar/stiker pesan masuk, diambil dari Meta saat dibuka (Blob).
   mediaPesan: (id, opts) => requestBlob(`/api/messages/${id}/media`, opts),
   sendMessage: (id, text) => request(`/api/contacts/${id}/messages`, { method: "POST", body: { text } }),

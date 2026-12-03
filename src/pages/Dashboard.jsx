@@ -206,7 +206,7 @@ export default function Dashboard() {
   const blasts = useLoader(useCallback(() => api.listBlasts(), []));
   const consent = useLoader(useCallback(() => api.getConsentSummary(), []));
   const policy = useLoader(useCallback(() => api.getSendingPolicy(), []));
-  const convos = useLoader(useCallback(() => api.conversations(), []));
+  const convos = useLoader(useCallback(() => api.conversationsRingkas(), []));
   // Galat jangan ditelan jadi "n/a" — pesan dari Meta/backend itulah diagnosisnya
   // (token kedaluwarsa, field ditolak, dsb.) dan harus sampai ke layar.
   const quality = useLoader(
@@ -249,15 +249,8 @@ export default function Dashboard() {
   const gagalAntar = s.gagalAntar24j || 0;
   const gagalPct = pctOf(gagalAntar, s.keluar24j);
 
-  // Inbox
-  const cs = convos.data || [];
-  // eslint-disable-next-line react-hooks/purity -- sengaja baca waktu sekarang untuk hitung sesi 24 jam aktif
-  const now = Date.now();
-  const inbox = {
-    total: cs.length,
-    unread: cs.filter((c) => c.unread > 0 && !c.resolved).length,
-    active: cs.filter((c) => c.sessionExpiresAt && new Date(c.sessionExpiresAt).getTime() > now && !c.resolved).length,
-  };
+  // Inbox: angka dari seluruh percakapan, sama dengan angka tab di halaman Chat.
+  const inbox = convos.data || { all: 0, reply: 0, active: 0 };
 
   // Consent
   const cd = consent.data || {};
@@ -338,8 +331,8 @@ export default function Dashboard() {
             </div>
           ) : null}
           <div style={{ marginTop: 6 }}>
-            Pesan dicatat terkirim karena vendor menerimanya, tetapi tidak sampai ke penerima. Periksa status
-            pembayaran dan kesehatan nomor di dashboard Meta.
+            Pesan dicatat terkirim karena vendor menerimanya, tetapi tidak sampai ke penerima. Periksa status pembayaran
+            dan kesehatan nomor di dashboard Meta.
           </div>
         </Notice>
       ) : null}
@@ -468,11 +461,11 @@ export default function Dashboard() {
       <div style={grid2}>
         <Card title="Ringkasan Inbox & Survei">
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
-            <Mini label="Percakapan" value={inbox.total} tone={theme.text} icon="chat" />
+            <Mini label="Percakapan" value={inbox.all} tone={theme.text} icon="chat" />
             <Mini
-              label="Belum dibalas"
-              value={inbox.unread}
-              tone={inbox.unread ? theme.red : theme.textMuted}
+              label="Perlu dibalas"
+              value={inbox.reply}
+              tone={inbox.reply ? theme.red : theme.textMuted}
               icon="autoreply"
             />
             <Mini label="Sesi aktif" value={inbox.active} tone={theme.green} icon="whatsapp" />

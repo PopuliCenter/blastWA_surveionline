@@ -30,17 +30,24 @@ export function shortTime(d) {
   return dt.toLocaleDateString("id-ID", { day: "2-digit", month: "short" });
 }
 
+// Penyaringannya dikerjakan server: backend/src/services/percakapan.ts.
 export const FILTERS = [
-  { key: "all", label: "Semua" },
-  { key: "unread", label: "Belum dibalas" },
-  { key: "active", label: "Sesi aktif" },
-  { key: "resolved", label: "Selesai" },
+  { key: "all", label: "Semua", ket: "Semua percakapan" },
+  { key: "reply", label: "Perlu dibalas", ket: "Belum dibalas dan sesinya masih aktif, jadi bisa dibalas sekarang" },
+  { key: "unread", label: "Belum dibalas", ket: "Semua yang belum dibalas, termasuk yang sesinya sudah lewat 24 jam" },
+  { key: "active", label: "Sesi aktif", ket: "Pesan terakhirnya kurang dari 24 jam yang lalu" },
+  { key: "resolved", label: "Selesai", ket: "Ditandai selesai, dan orangnya belum menulis lagi" },
 ];
 
-export function matchesFilter(c, key) {
-  const sess = sessionInfo(c);
-  if (key === "unread") return c.unread > 0 && !c.resolved;
-  if (key === "active") return sess.active && !c.resolved;
-  if (key === "resolved") return c.resolved;
-  return true;
-}
+// Langkah "Muat pesan lebih lama" — kembar MESSAGE_LIMITS di backend/src/lib/pageParams.ts.
+export const BATAS_PESAN = [200, 500, 1000, 2000];
+
+// Keadaan survei seseorang (StatusSurveiKontak di backend/src/services/percakapan.ts).
+export const STATUS_SURVEI = {
+  selesai: { label: "Selesai", tone: "green" },
+  berlangsung: { label: "Berlangsung", tone: "yellow" },
+  terhenti: { label: "Tidak selesai", tone: "default" },
+  menolak: { label: "Menolak ikut", tone: "default" },
+  kuota: { label: "Kuota penuh", tone: "red" },
+  ditutup: { label: "Masuk setelah ditutup", tone: "red" },
+};

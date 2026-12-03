@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { confirmDialog } from "../lib/confirm";
 import { apakahInstagram, namaAtauNomor } from "../lib/labelNomor";
@@ -19,7 +19,8 @@ import {
   theme,
   Icon,
 } from "../lib/ui";
-import { FILTERS, sessionInfo, shortTime, matchesFilter } from "./chatbox/constants";
+import { FILTERS, sessionInfo, shortTime } from "./chatbox/constants";
+import { bacaDraf, tulisDraf } from "./chatbox/draf";
 import { Conversation } from "./chatbox/Conversation";
 import { DetailsPanel } from "./chatbox/DetailsPanel";
 
@@ -32,12 +33,21 @@ export default function Chat({ readOnly = false }) {
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const convos = useLoader(useCallback(() => api.conversationsPage({ page, search }), [page, search]));
-  const [activeId, setActiveId] = useState(null);
   const [filter, setFilter] = useState("all");
-  const [sortNewest, setSortNewest] = useState(true);
+  const [urut, setUrut] = useState("terbaru");
+  const convos = useLoader(
+    useCallback(async () => {
+      const d = await api.conversationsPage({ page, search, filter, urut });
+      // Daftarnya menyusut (dibalas, dihapus) sampai halaman ini tak ada lagi.
+      if (!d.items.length && page > 1) setPage(1);
+      return d;
+    }, [page, search, filter, urut]),
+  );
+  const { setData } = convos;
+  // Percakapan yang diklik, apa adanya saat diklik. Yang ditampilkan versi terbarunya (`active`).
+  const [dipilih, setDipilih] = useState(null);
+  const activeId = dipilih?.id ?? null;
   const [showDetails, setShowDetails] = useState(false);
-  const [noteDraft, setNoteDraft] = useState(false); // ada catatan setengah jadi di panel detail
   const [actionErr, setActionErr] = useState("");
   const sel = useSelection();
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -45,10 +55,13 @@ export default function Chat({ readOnly = false }) {
   const all = convos.data?.items || [];
   const total = convos.data?.total ?? all.length;
   const pageSize = convos.data?.pageSize || 200;
-  const serverCounts = convos.data?.counts || null;
+  const counts = convos.data?.counts || {}; // dari SELURUH percakapan, bukan halaman ini
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const curPage = Math.min(page, pageCount);
-  const active = all.find((c) => c.id === activeId) || null;
+  // Percakapan yang baru dibalas keluar dari "Perlu dibalas", tetapi panelnya harus tetap terbuka:
+  // server mengirimkannya terpisah (`terbuka`).
+  const terbuka = convos.data?.terbuka;
+  const active = all.find((c) => c.id === activeId) || (terbuka?.id === activeId ? terbuka : dipilih);
 
   // Tenangkan ketikan 350 ms sebelum jadi query server; hasil baru mulai dari halaman 1.
   useEffect(() => {
@@ -59,18 +72,35 @@ export default function Chat({ readOnly = false }) {
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  // Auto-update senyap: segarkan daftar percakapan tiap 5 detik (pesan masuk & badge
-  // ter-update otomatis tanpa klik Refresh). Pakai setData agar tidak memunculkan spinner.
+  const ambil = useCallback(
+    () => api.conversationsPage({ page, search, filter, urut, buka: activeId }),
+    [page, search, filter, urut, activeId],
+  );
+  // Sesudah membalas atau menandai selesai: segarkan tanpa memunculkan "Memuat…".
+  const segarkan = useCallback(async () => setData(await ambil()), [ambil, setData]);
+
+  // Auto-update senyap tiap 5 detik. Jawaban yang tiba setelah saringannya diganti dibuang —
+  // kalau tidak, isi tab lama sempat tampil di tab baru.
   useEffect(() => {
+    let hidup = true;
     const id = setInterval(() => {
       if (document.hidden) return; // jeda saat tab tak terlihat → hemat kuota/baterai
-      api
-        .conversationsPage({ page, search })
-        .then((d) => convos.setData(d))
+      ambil()
+        .then((d) => hidup && setData(d))
         .catch(() => {});
     }, 5000);
-    return () => clearInterval(id);
-  }, [convos.setData, page, search]);
+    return () => {
+      hidup = false;
+      clearInterval(id);
+    };
+  }, [ambil, setData]);
+
+  // Pilihan dilepas saat daftarnya berganti: yang tak lagi terlihat tidak boleh ikut terhapus.
+  const gantiDaftar = (ubah) => {
+    ubah();
+    setPage(1);
+    sel.clear();
+  };
 
   const bulkDeleteConvos = async () => {
     if (!sel.size) return;
@@ -88,7 +118,7 @@ export default function Chat({ readOnly = false }) {
     try {
       const ids = sel.list();
       await api.bulkDeleteConversations(ids);
-      if (ids.includes(activeId)) setActiveId(null);
+      if (ids.includes(activeId)) setDipilih(null);
       sel.clear();
       await convos.reload();
     } catch (e) {
@@ -98,38 +128,11 @@ export default function Chat({ readOnly = false }) {
     }
   };
 
-  // Angka tab dari server = seluruh percakapan. Dulu dihitung dari subset yang termuat,
-  // jadi angkanya bohong begitu percakapan melewati batas muat.
-  const counts = useMemo(() => {
-    if (serverCounts)
-      return {
-        all: serverCounts.total,
-        unread: serverCounts.unread,
-        active: serverCounts.active,
-        resolved: serverCounts.resolved,
-      };
-    const o = {};
-    for (const f of FILTERS) o[f.key] = all.filter((c) => matchesFilter(c, f.key)).length;
-    return o;
-  }, [serverCounts, all]);
-
-  // Pencarian sudah dikerjakan server; di sini tinggal saringan tab + urutan tampilan
-  // atas halaman yang sedang termuat.
-  const list = useMemo(() => {
-    let arr = all.filter((c) => matchesFilter(c, filter));
-    arr = [...arr].sort((a, b) => {
-      const da = new Date(a.lastAt).getTime(),
-        db = new Date(b.lastAt).getTime();
-      return sortNewest ? db - da : da - db;
-    });
-    return arr;
-  }, [all, filter, sortNewest]);
-
   const resolve = async (id, resolved) => {
     setActionErr("");
     try {
       await api.resolveConversation(id, resolved);
-      await convos.reload();
+      await segarkan();
     } catch (e) {
       setActionErr(e.message);
     }
@@ -155,7 +158,8 @@ export default function Chat({ readOnly = false }) {
           <input
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Cari nama, nomor, pesan (semua percakapan)..."
+            placeholder="Cari nama, nomor, isi pesan..."
+            aria-label="Cari di semua percakapan"
             style={{
               width: "100%",
               padding: "8px 10px 8px 32px",
@@ -171,7 +175,9 @@ export default function Chat({ readOnly = false }) {
           {FILTERS.map((f) => (
             <button
               key={f.key}
-              onClick={() => setFilter(f.key)}
+              onClick={() => gantiDaftar(() => setFilter(f.key))}
+              title={f.ket}
+              aria-pressed={filter === f.key}
               style={{
                 padding: "5px 10px",
                 borderRadius: 999,
@@ -188,7 +194,7 @@ export default function Chat({ readOnly = false }) {
             </button>
           ))}
           <button
-            onClick={() => setSortNewest((s) => !s)}
+            onClick={() => gantiDaftar(() => setUrut(urut === "terbaru" ? "terlama" : "terbaru"))}
             title="Urutkan"
             style={{
               marginLeft: "auto",
@@ -202,7 +208,7 @@ export default function Chat({ readOnly = false }) {
               cursor: "pointer",
             }}
           >
-            {sortNewest ? "Terbaru" : "Terlama"}
+            {urut === "terbaru" ? "Terbaru" : "Terlama"}
           </button>
         </div>
       </div>
@@ -211,11 +217,11 @@ export default function Chat({ readOnly = false }) {
         <div style={{ padding: "8px 12px 0" }}>
           <BulkBar
             count={sel.size}
-            total={list.length}
-            allSelected={list.length > 0 && list.every((c) => sel.has(c.id))}
+            total={all.length}
+            allSelected={all.length > 0 && all.every((c) => sel.has(c.id))}
             noun="percakapan"
             busy={bulkBusy}
-            onToggleAll={() => (list.every((c) => sel.has(c.id)) ? sel.clear() : sel.setAll(list.map((c) => c.id)))}
+            onToggleAll={() => (all.every((c) => sel.has(c.id)) ? sel.clear() : sel.setAll(all.map((c) => c.id)))}
             onClear={sel.clear}
             onDelete={bulkDeleteConvos}
           />
@@ -226,8 +232,8 @@ export default function Chat({ readOnly = false }) {
       <div style={{ overflowY: "auto", flex: 1, minHeight: 0 }}>
         {convos.loading ? (
           <Loading />
-        ) : list.length ? (
-          list.map((c) => {
+        ) : all.length ? (
+          all.map((c) => {
             const sess = sessionInfo(c);
             return (
               <div
@@ -244,7 +250,7 @@ export default function Chat({ readOnly = false }) {
                 {readOnly ? null : <Checkbox checked={sel.has(c.id)} onChange={() => sel.toggle(c.id)} />}
                 <button
                   onClick={() => {
-                    setActiveId(c.id);
+                    setDipilih(c);
                     setShowDetails(false);
                   }}
                   style={{
@@ -380,8 +386,8 @@ export default function Chat({ readOnly = false }) {
           <Button variant="secondary" size="sm" onClick={() => setPage(curPage - 1)} disabled={curPage <= 1}>
             Sebelumnya
           </Button>
-          <span style={{ fontSize: 12, color: theme.textMuted }}>
-            Hal. {curPage} / {pageCount} • {total} percakapan
+          <span style={{ fontSize: 12, color: theme.textMuted, whiteSpace: "nowrap" }} title={`${total} percakapan`}>
+            {curPage} / {pageCount}
           </span>
           <Button variant="secondary" size="sm" onClick={() => setPage(curPage + 1)} disabled={curPage >= pageCount}>
             Berikutnya
@@ -391,7 +397,22 @@ export default function Chat({ readOnly = false }) {
     </div>
   );
 
-  const detailsPanel = active ? <DetailsPanel convo={active} onResolve={resolve} readOnly={readOnly} /> : null;
+  const detailsPanel = active ? <DetailsPanel key={active.id} convo={active} readOnly={readOnly} /> : null;
+  const modalDetail =
+    showDetails && active ? (
+      <Modal
+        title="Detail Kontak"
+        onClose={() => {
+          tulisDraf("catatan", active.id, "");
+          setShowDetails(false);
+        }}
+        width={420}
+        dirty={() => Boolean(bacaDraf("catatan", active.id).trim())}
+        dismissible
+      >
+        <DetailsPanel key={active.id} convo={active} bare readOnly={readOnly} />
+      </Modal>
+    ) : null;
 
   // ── Mobile: master-detail ──
   if (isMobile) {
@@ -399,7 +420,7 @@ export default function Chat({ readOnly = false }) {
       <div>
         <PageHeader
           title="Chat"
-          subtitle="Inbox percakapan WhatsApp."
+          subtitle="Percakapan WhatsApp dan Instagram."
           actions={[
             <Button key="r" variant="ghost" icon="refresh" onClick={convos.reload}>
               Refresh
@@ -418,9 +439,10 @@ export default function Chat({ readOnly = false }) {
         >
           {active ? (
             <Conversation
+              key={active.id}
               convo={active}
-              onBack={() => setActiveId(null)}
-              onReload={convos.reload}
+              onBack={() => setDipilih(null)}
+              onReload={segarkan}
               onResolve={resolve}
               onShowDetails={() => setShowDetails(true)}
               isMobile
@@ -430,11 +452,7 @@ export default function Chat({ readOnly = false }) {
             listPanel
           )}
         </div>
-        {showDetails && active ? (
-          <Modal title="Detail Kontak" onClose={() => setShowDetails(false)} width={420} dirty={noteDraft} dismissible>
-            <DetailsPanel convo={active} onResolve={resolve} bare onDraft={setNoteDraft} readOnly={readOnly} />
-          </Modal>
-        ) : null}
+        {modalDetail}
       </div>
     );
   }
@@ -445,7 +463,7 @@ export default function Chat({ readOnly = false }) {
     <div>
       <PageHeader
         title="Chat"
-        subtitle="Inbox percakapan WhatsApp."
+        subtitle="Percakapan WhatsApp dan Instagram."
         actions={[
           <Button key="r" variant="ghost" icon="refresh" onClick={convos.reload}>
             Refresh
@@ -474,8 +492,9 @@ export default function Chat({ readOnly = false }) {
         >
           {active ? (
             <Conversation
+              key={active.id}
               convo={active}
-              onReload={convos.reload}
+              onReload={segarkan}
               onResolve={resolve}
               onShowDetails={detailsInline ? null : () => setShowDetails(true)}
               readOnly={readOnly}
@@ -516,11 +535,7 @@ export default function Chat({ readOnly = false }) {
           </div>
         ) : null}
       </div>
-      {!detailsInline && showDetails && active ? (
-        <Modal title="Detail Kontak" onClose={() => setShowDetails(false)} width={420} dirty={noteDraft} dismissible>
-          <DetailsPanel convo={active} onResolve={resolve} bare onDraft={setNoteDraft} readOnly={readOnly} />
-        </Modal>
-      ) : null}
+      {detailsInline ? null : modalDetail}
     </div>
   );
 }

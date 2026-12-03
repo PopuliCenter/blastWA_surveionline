@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { Button, Notice, Loading, Empty, theme, Icon, useLoader } from "../../lib/ui";
-import { sessionInfo, shortTime } from "./constants";
+import { BATAS_PESAN, sessionInfo, shortTime } from "./constants";
+import { bacaDraf, tulisDraf } from "./draf";
 import { MediaPesan } from "./MediaPesan";
 import { apakahInstagram, labelNomor, namaAtauNomor } from "../../lib/labelNomor";
 
@@ -13,34 +14,64 @@ const PENGGANTI_MEDIA = /^\[(image|sticker)\]$/;
 // ── Percakapan (tengah) ─────────────────────────────────────────────────────
 // readOnly = peran "viewer": boleh membaca percakapan, tidak boleh membalas atau
 // mengubah status. Backend menolaknya (403); ini menghilangkan tombolnya.
+//
+// Pemanggil WAJIB memberi key={convo.id}: kotak balasan, galat kirim, dan daftar pesan milik satu
+// orang tidak boleh terbawa ke orang berikutnya.
 export function Conversation({ convo, onBack, onReload, onResolve, onShowDetails, isMobile, readOnly = false }) {
-  const { data, loading, error, setData } = useLoader(useCallback(() => api.contactMessages(convo.id), [convo.id]));
-  const [text, setText] = useState("");
+  const [batas, setBatas] = useState(BATAS_PESAN[0]);
+  const { data, loading, error, setData } = useLoader(
+    useCallback(() => api.contactMessages(convo.id, batas), [convo.id, batas]),
+  );
+  const [text, setTeks] = useState(() => bacaDraf("pesan", convo.id));
+  const setText = (v) => {
+    setTeks(v);
+    tulisDraf("pesan", convo.id, v);
+  };
   const [sending, setSending] = useState(false);
   const [sendErr, setSendErr] = useState("");
   const scrollRef = useRef(null);
   const msgs = data || [];
   const sess = sessionInfo(convo);
 
-  // Gulung HANYA kotak pesan ke bawah (bukan seluruh halaman) saat jumlah pesan berubah /
+  // Gulung HANYA kotak pesan ke bawah (bukan seluruh halaman) saat ada pesan baru /
   // saat membuka percakapan. Memakai scrollTop container, bukan scrollIntoView (yang menggulung
   // seluruh dokumen sehingga header ikut terdorong).
+  const idTerakhir = msgs.at(-1)?.id;
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [msgs.length, convo.id]);
+  }, [idTerakhir]);
+
+  // Memuat pesan lebih lama menambah isi di ATAS: posisi baca dipertahankan, dihitung dari bawah.
+  const dariBawah = useRef(null);
+  const batasBerikut = BATAS_PESAN[BATAS_PESAN.indexOf(batas) + 1];
+  const muatLama = () => {
+    const el = scrollRef.current;
+    dariBawah.current = el ? el.scrollHeight - el.scrollTop : null;
+    setBatas(batasBerikut);
+  };
+  const idPertama = msgs[0]?.id;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && dariBawah.current !== null) el.scrollTop = el.scrollHeight - dariBawah.current;
+    dariBawah.current = null;
+  }, [idPertama]);
 
   // Auto-update senyap: segarkan pesan thread ini tiap 4 detik (balasan masuk muncul otomatis).
   useEffect(() => {
+    let hidup = true;
     const id = setInterval(() => {
       if (document.hidden) return; // jeda saat tab tak terlihat
       api
-        .contactMessages(convo.id)
-        .then((d) => setData(d))
+        .contactMessages(convo.id, batas)
+        .then((d) => hidup && setData(d))
         .catch(() => {});
     }, 4000);
-    return () => clearInterval(id);
-  }, [convo.id, setData]);
+    return () => {
+      hidup = false;
+      clearInterval(id);
+    };
+  }, [convo.id, batas, setData]);
 
   // Typing indicator (khusus jalur Baileys — Meta tak mengirim status mengetik).
   const [typing, setTyping] = useState(false);
@@ -68,19 +99,24 @@ export function Conversation({ convo, onBack, onReload, onResolve, onShowDetails
   }, [convo.vendor, convo.phone]);
 
   const send = async () => {
-    if (!text.trim()) return;
+    const isi = text.trim();
+    if (!isi) return;
     setSending(true);
     setSendErr("");
+    // Drafnya dilepas sebelum dikirim: operator yang berpindah lalu kembali selagi pesannya berjalan
+    // tidak boleh menemukan teks yang sama dan mengirimnya dua kali.
+    tulisDraf("pesan", convo.id, "");
     try {
-      await api.sendMessage(convo.id, text.trim());
-      setText("");
+      await api.sendMessage(convo.id, isi);
+      setTeks("");
       // Disegarkan senyap seperti polling, bukan reload(): reload menampilkan "Memuat…" di
       // tempat daftar pesan, dan gambar/stiker yang sudah dibuka ikut hilang menjadi tombol
       // lagi — tepat saat operator membalas tentang gambar itu.
-      setData(await api.contactMessages(convo.id));
+      setData(await api.contactMessages(convo.id, batas));
       await onReload?.();
     } catch (e) {
       setSendErr(e.message);
+      if (!bacaDraf("pesan", convo.id)) tulisDraf("pesan", convo.id, isi);
     } finally {
       setSending(false);
     }
@@ -159,11 +195,14 @@ export function Conversation({ convo, onBack, onReload, onResolve, onShowDetails
               size="sm"
               icon={convo.resolved ? "refresh" : "check"}
               onClick={() => onResolve(convo.id, !convo.resolved)}
+              title={convo.resolved ? "Buka kembali percakapan" : "Tandai selesai"}
             >
               {convo.resolved ? "Buka" : "Selesai"}
             </Button>
           )}
-          {onShowDetails ? <Button variant="secondary" size="sm" icon="contacts" onClick={onShowDetails} /> : null}
+          {onShowDetails ? (
+            <Button variant="secondary" size="sm" icon="contacts" title="Detail kontak" onClick={onShowDetails} />
+          ) : null}
         </div>
       </div>
 
@@ -172,7 +211,14 @@ export function Conversation({ convo, onBack, onReload, onResolve, onShowDetails
         ref={scrollRef}
         style={{ flex: 1, overflowY: "auto", minHeight: 0, padding: 16, background: theme.surfaceAlt }}
       >
-        {loading ? (
+        {batasBerikut && msgs.length >= batas ? (
+          <div style={{ textAlign: "center", marginBottom: 12 }}>
+            <Button variant="secondary" size="sm" icon="up" onClick={muatLama} disabled={loading}>
+              {loading ? "Memuat..." : "Muat pesan lebih lama"}
+            </Button>
+          </div>
+        ) : null}
+        {loading && !data ? (
           <Loading />
         ) : error ? (
           <Notice>{error}</Notice>
@@ -293,8 +339,10 @@ export function Conversation({ convo, onBack, onReload, onResolve, onShowDetails
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && !sending && send()}
             placeholder="Ketik balasan..."
+            aria-label="Ketik balasan"
             style={{
               flex: 1,
+              minWidth: 0,
               padding: "10px 12px",
               border: `1px solid ${theme.border}`,
               borderRadius: 9,

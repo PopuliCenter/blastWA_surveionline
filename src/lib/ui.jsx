@@ -1133,16 +1133,27 @@ export function useLoader(loader) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Hanya permintaan TERAKHIR yang dipakai: berpindah saringan dengan cepat bisa membuat jawaban
+  // saringan sebelumnya tiba belakangan.
+  const giliran = useRef(0);
   const reload = useCallback(() => {
+    const ini = ++giliran.current;
+    const terakhir = () => ini === giliran.current;
     setLoading(true);
     return loader()
       .then((d) => {
-        setData(d);
-        setError("");
+        if (terakhir()) {
+          setData(d);
+          setError("");
+        }
         return d;
       })
-      .catch((e) => setError(e.message || "Gagal memuat"))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (terakhir()) setError(e.message || "Gagal memuat");
+      })
+      .finally(() => {
+        if (terakhir()) setLoading(false);
+      });
   }, [loader]);
   useEffect(() => {
     reload();

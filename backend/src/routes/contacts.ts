@@ -3,7 +3,14 @@ import { z } from "zod";
 import { prisma } from "../db.js";
 import { normalizePhone } from "../lib/phone.js";
 import { alamatInstagram, apakahInstagram } from "../lib/saluranKontak.js";
-import { parsePage, parsePageSize, CONTACT_PAGE_SIZES, CONVO_PAGE_SIZES } from "../lib/pageParams.js";
+import { parsePage, parsePageSize, CONTACT_PAGE_SIZES, CONVO_PAGE_SIZES, MESSAGE_LIMITS } from "../lib/pageParams.js";
+import {
+  bacaSaringan,
+  daftarPercakapan,
+  ringkasPercakapan,
+  satuPercakapan,
+  surveiKontak,
+} from "../services/percakapan.js";
 import { getProvider } from "../providers/registry.js";
 import { bisaUnduhMedia, mediaDariPayload } from "../lib/mediaPesan.js";
 import { suppressNumber, unsuppressNumber, suppressedSince, suppressedAmong } from "../lib/optOutList.js";
@@ -268,125 +275,35 @@ export async function contactRoutes(app: FastifyInstance): Promise<void> {
   // === Chat / Inbox ===
 
   // Daftar percakapan (kontak yang punya pesan) + status sesi 24 jam, belum-dibalas, selesai.
+  // Saringan, pencarian, urutan, dan halaman dikerjakan di database atas SELURUH percakapan; arti
+  // tiap saringan ada di services/percakapan.ts. `buka` = percakapan yang sedang dibuka di layar,
+  // dikirim sebagai `terbuka` bila tidak ada di halaman ini.
   //
-  // Dulu: findMany take 200 TANPA orderBy — begitu percakapan melewati 200, subsetnya
-  // tak terdefinisi dan justru percakapan TERBARU yang hilang dari inbox (kejadian nyata
-  // saat survei organik ramai). Kini kandidat diambil lewat groupBy pesan yang diurutkan
-  // aktivitas terakhirnya DI DATABASE, plus pencarian & pagination di server.
-  //
-  // Tanpa `page` → array polos 200 teratas (kompatibel dengan Dashboard). Dengan `page`
-  // → amplop { items, total, counts, page, pageSize }; `counts` dihitung dari SELURUH
-  // percakapan — dulu frontend menghitungnya dari subset 200 sehingga angka tab bohong.
-  const SESSION_MS = 24 * 60 * 60 * 1000;
+  // Tanpa `page` → array polos 200 teratas: dipakai layar versi lama yang masih tersimpan di
+  // peramban (service worker) sesaat setelah deploy.
   app.get("/api/conversations", async (req) => {
-    const qs = req.query as { search?: string; page?: string; pageSize?: string };
-    const q = qs.search?.trim();
+    const qs = req.query as Record<"search" | "page" | "pageSize" | "filter" | "urut" | "buka", string | undefined>;
+    const q = typeof qs.search === "string" ? qs.search.trim() : "";
     const page = parsePage(qs.page);
     const pageSize = parsePageSize(qs.pageSize, CONVO_PAGE_SIZES, 200);
-
-    // Pesan tanpa kontak (contactId null) bukan percakapan. Pencarian menjangkau nama,
-    // nomor, dan ISI pesan mana pun — bukan cuma pesan terakhir.
-    const msgWhere = {
-      contactId: { not: null },
-      ...(q
-        ? {
-            OR: [
-              { text: { contains: q, mode: "insensitive" as const } },
-              ...cariKontak(q).map((syarat) => ({ contact: syarat })),
-            ],
-          }
-        : {}),
-    };
-    const [grouped, totalGroups] = await Promise.all([
-      prisma.message.groupBy({
-        by: ["contactId"],
-        where: msgWhere,
-        _max: { createdAt: true },
-        orderBy: { _max: { createdAt: "desc" } },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-      prisma.message.groupBy({ by: ["contactId"], where: msgWhere }).then((g) => g.length),
-    ]);
-    const ids = grouped.map((g) => g.contactId).filter((x): x is string => Boolean(x));
-    const contactRows = await prisma.contact.findMany({
-      where: { id: { in: ids } },
-      include: { messages: { orderBy: { createdAt: "desc" }, take: 1 } },
+    const hasil = await daftarPercakapan({
+      saringan: bacaSaringan(qs.filter),
+      terlama: qs.urut === "terlama",
+      page,
+      pageSize,
+      ...(q ? { cari: { teks: q, syaratKontak: cariKontak(q) } } : {}),
     });
-    const byId = new Map(contactRows.map((c) => [c.id, c]));
-    // Pertahankan urutan groupBy (aktivitas terbaru dulu) — findMany tidak menjaga urutan `in`.
-    const contacts = ids.map((id) => byId.get(id)).filter((c): c is (typeof contactRows)[number] => Boolean(c));
-
-    const results = await Promise.all(
-      contacts.map(async (c) => {
-        const [lastInbound, lastOutbound] = await Promise.all([
-          prisma.message.findFirst({
-            where: { contactId: c.id, direction: "in" },
-            orderBy: { createdAt: "desc" },
-            select: { createdAt: true },
-          }),
-          prisma.message.findFirst({
-            where: { contactId: c.id, direction: "out" },
-            orderBy: { createdAt: "desc" },
-            select: { createdAt: true },
-          }),
-        ]);
-        // "Belum dibalas" = pesan masuk yang lebih baru dari balasan terakhir kita
-        const unread = await prisma.message.count({
-          where: {
-            contactId: c.id,
-            direction: "in",
-            ...(lastOutbound ? { createdAt: { gt: lastOutbound.createdAt } } : {}),
-          },
-        });
-        const attrs = (c.attributes as Record<string, unknown> | null) ?? {};
-        const sessionExpiresAt = lastInbound ? new Date(new Date(lastInbound.createdAt).getTime() + SESSION_MS) : null;
-        return {
-          id: c.id,
-          phone: c.phone,
-          name: c.name,
-          igUsername: c.igUsername,
-          lastMessage: c.messages[0]?.text ?? "",
-          lastDirection: c.messages[0]?.direction ?? null,
-          lastAt: c.messages[0]?.createdAt ?? c.createdAt,
-          firstAt: c.createdAt,
-          vendor: c.messages[0]?.vendor ?? null,
-          lastInboundAt: lastInbound?.createdAt ?? null,
-          sessionExpiresAt,
-          unread,
-          resolved: attrs.chatResolved === true,
-        };
-      }),
-    );
-    // Urutan sudah benar dari database — jangan diacak ulang di sini.
-    if (qs.page === undefined) return results;
-
-    // Angka tab (Semua/Belum dibalas/Sesi aktif/Selesai) dari seluruh percakapan.
-    // Semantiknya cermin matchesFilter di src/pages/chatbox/constants.js:
-    //   belum dibalas = ada pesan masuk lebih baru dari balasan terakhir, belum selesai;
-    //   sesi aktif    = pesan masuk terakhir < 24 jam, belum selesai;
-    //   selesai       = attributes.chatResolved = true.
-    const countRows = await prisma.$queryRaw<{ total: number; unread: number; active: number; resolved: number }[]>`
-      SELECT
-        COUNT(*)::int AS total,
-        COUNT(*) FILTER (WHERE t.last_in > COALESCE(t.last_out, to_timestamp(0)) AND NOT t.resolved)::int AS unread,
-        COUNT(*) FILTER (WHERE t.last_in > NOW() - INTERVAL '24 hours' AND NOT t.resolved)::int AS active,
-        COUNT(*) FILTER (WHERE t.resolved)::int AS resolved
-      FROM (
-        SELECT
-          m."contactId",
-          MAX(CASE WHEN m.direction = 'in' THEN m."createdAt" END) AS last_in,
-          MAX(CASE WHEN m.direction = 'out' THEN m."createdAt" END) AS last_out,
-          COALESCE((c."attributes" ->> 'chatResolved')::boolean, false) AS resolved
-        FROM "Message" m
-        JOIN "Contact" c ON c.id = m."contactId"
-        WHERE m."contactId" IS NOT NULL
-        GROUP BY m."contactId", c."attributes"
-      ) t
-    `;
-    const counts = countRows[0] ?? { total: 0, unread: 0, active: 0, resolved: 0 };
-    return { items: results, total: totalGroups, counts, page, pageSize };
+    if (qs.page === undefined) return hasil.items;
+    const buka = typeof qs.buka === "string" && qs.buka ? qs.buka : null;
+    const terbuka = buka && !hasil.items.some((c) => c.id === buka) ? await satuPercakapan(buka) : null;
+    return { ...hasil, terbuka, page, pageSize };
   });
+
+  // Angka kotak masuk saja: lencana menu Chat dan Dashboard.
+  app.get("/api/conversations/ringkas", async () => ringkasPercakapan());
+
+  // Survei yang pernah dimulai orang ini, untuk panel detail Chat.
+  app.get("/api/contacts/:id/survei", async (req) => surveiKontak((req.params as { id: string }).id));
 
   // Tandai percakapan selesai / buka kembali (disimpan di attributes — tanpa migrasi)
   app.post("/api/contacts/:id/resolve", async (req, reply) => {
@@ -426,15 +343,17 @@ export async function contactRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(201).send(note);
   });
 
-  // Riwayat pesan satu kontak
+  // Riwayat pesan satu kontak: `batas` pesan TERBARU, urut lama → baru. Dulu diambil 200 yang
+  // terlama, sehingga pada percakapan panjang pesan barunya tidak pernah tampil.
   app.get("/api/contacts/:id/messages", async (req) => {
     const id = (req.params as { id: string }).id;
+    const batas = parsePageSize((req.query as { batas?: string }).batas, MESSAGE_LIMITS, 200);
     const messages = await prisma.message.findMany({
       where: { contactId: id },
-      orderBy: { createdAt: "asc" },
-      take: 200,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: batas,
     });
-    return messages.map((m) => ({
+    return messages.reverse().map((m) => ({
       id: m.id,
       direction: m.direction,
       text: m.text,
@@ -477,6 +396,10 @@ export async function contactRoutes(app: FastifyInstance): Promise<void> {
         vendorMessageId: result.vendorMessageId || null,
         text: parsed.data.text,
         payload: result.raw as object,
+        // Gelembungnya harus tampak gagal juga setelah pesan galat di layar hilang.
+        ...(result.status === "failed"
+          ? { deliveryStatus: "failed", failedReason: "Ditolak vendor saat dikirim." }
+          : {}),
       },
     });
     if (result.status === "failed") {

@@ -1,7 +1,8 @@
 import { useCallback, useState } from "react";
 import { api } from "../../lib/api";
-import { Badge, Button, Loading, theme, fmtDate, useLoader } from "../../lib/ui";
-import { sessionInfo } from "./constants";
+import { Badge, Button, Loading, Notice, theme, fmtDate, useLoader } from "../../lib/ui";
+import { sessionInfo, STATUS_SURVEI } from "./constants";
+import { bacaDraf, tulisDraf } from "./draf";
 import { ALAMAT_IG, apakahInstagram, labelNomor, labelUsername, namaAtauNomor } from "../../lib/labelNomor";
 
 // ── Panel detail (kanan) ────────────────────────────────────────────────────
@@ -14,17 +15,58 @@ function DetailRow({ label, value }) {
   );
 }
 
-// onDraft: dipanggil saat draf catatan berubah. Dipakai pemanggil yang membungkus panel ini
-// dalam Modal (tampilan ponsel) agar catatan setengah jadi tidak hilang saat klik di luar.
-// readOnly = peran "viewer": detail boleh dibaca, status & catatan tidak boleh diubah.
-export function DetailsPanel({ convo, onResolve, bare, onDraft, readOnly = false }) {
+function Judul({ children }) {
+  return (
+    <div
+      style={{
+        fontSize: 12,
+        fontWeight: 700,
+        color: theme.text,
+        marginBottom: 10,
+        textTransform: "uppercase",
+        letterSpacing: 0.4,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+// Keadaan survei orang ini, supaya operator tidak perlu mencarinya di halaman Respons.
+function SurveiKontak({ id, lastAt }) {
+  const { data, error } = useLoader(
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- lastAt: muat ulang saat ada pesan baru, misalnya formulir yang baru dikirim
+    useCallback(() => api.contactSurveys(id), [id, lastAt]),
+  );
+  if (error) return <Notice>{error}</Notice>;
+  if (!data) return <Loading />;
+  if (!data.length) return <div style={{ fontSize: 12.5, color: theme.textMuted }}>Belum pernah memulai survei.</div>;
+  return (
+    <div style={{ display: "grid", gap: 10, gridTemplateColumns: "minmax(0,1fr)" }}>
+      {data.map((r) => (
+        <div key={r.id}>
+          <div style={{ fontSize: 13, color: theme.text, wordBreak: "break-word" }}>{r.judul}</div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 4 }}>
+            <Badge tone={STATUS_SURVEI[r.status]?.tone}>{STATUS_SURVEI[r.status]?.label ?? r.status}</Badge>
+            <span style={{ fontSize: 11.5, color: theme.textMuted }}>{fmtDate(r.selesai || r.mulai)}</span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Pemanggil WAJIB memberi key={convo.id}, seperti Conversation. Catatan setengah jadi disimpan per
+// percakapan (draf.js).
+// readOnly = peran "viewer": detail boleh dibaca, catatan tidak boleh diubah.
+export function DetailsPanel({ convo, bare, readOnly = false }) {
   const notes = useLoader(useCallback(() => api.listNotes(convo.id), [convo.id]));
-  const [noteText, setNoteText] = useState("");
+  const [noteText, setNoteText] = useState(() => bacaDraf("catatan", convo.id));
   const [adding, setAdding] = useState(false);
   const sess = sessionInfo(convo);
   const setDraft = (v) => {
     setNoteText(v);
-    onDraft?.(Boolean(v.trim()));
+    tulisDraf("catatan", convo.id, v);
   };
 
   const addNote = async () => {
@@ -67,18 +109,7 @@ export function DetailsPanel({ convo, onResolve, bare, onDraft, readOnly = false
       </div>
 
       <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: 14, marginBottom: 14 }}>
-        <div
-          style={{
-            fontSize: 12,
-            fontWeight: 700,
-            color: theme.text,
-            marginBottom: 10,
-            textTransform: "uppercase",
-            letterSpacing: 0.4,
-          }}
-        >
-          Detail Percakapan
-        </div>
+        <Judul>Detail Percakapan</Judul>
         <DetailRow label="Vendor" value={convo.vendor ? convo.vendor.toUpperCase() : "—"} />
         {/* ID lengkap hanya di sini: di daftar cukup potongannya, tapi untuk mencocokkan dengan
             baris di Sheets/ekspor (kolom Nomor = ig:<ID>) operator perlu angka utuhnya. */}
@@ -103,32 +134,15 @@ export function DetailsPanel({ convo, onResolve, bare, onDraft, readOnly = false
           }
         />
         <DetailRow label="Status" value={convo.resolved ? "Selesai" : "Terbuka"} />
-        {readOnly ? null : (
-          <Button
-            variant={convo.resolved ? "secondary" : "success"}
-            size="sm"
-            icon={convo.resolved ? "refresh" : "check"}
-            onClick={() => onResolve(convo.id, !convo.resolved)}
-            style={{ width: "100%", marginTop: 4 }}
-          >
-            {convo.resolved ? "Buka kembali" : "Tandai selesai"}
-          </Button>
-        )}
+      </div>
+
+      <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: 14, marginBottom: 18 }}>
+        <Judul>Survei</Judul>
+        <SurveiKontak id={convo.id} lastAt={convo.lastAt} />
       </div>
 
       <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: 14 }}>
-        <div
-          style={{
-            fontSize: 12,
-            fontWeight: 700,
-            color: theme.text,
-            marginBottom: 10,
-            textTransform: "uppercase",
-            letterSpacing: 0.4,
-          }}
-        >
-          Catatan
-        </div>
+        <Judul>Catatan</Judul>
         {readOnly ? null : (
           <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
             <input

@@ -20,6 +20,7 @@ import {
 } from "./lib/ui";
 import { LegalModal } from "./lib/legal";
 import { canSeePage } from "./lib/izinHalaman";
+import { kosongkanDraf } from "./pages/chatbox/draf";
 import ComingSoon from "./pages/ComingSoon"; // kecil & dipakai beberapa menu → biarkan statis
 
 // Halaman berat dimuat saat dibuka saja (code-splitting) → bundle awal ringan di HP.
@@ -394,9 +395,10 @@ function Sidebar({
                           }}
                         />
                       ) : null}
-                      {/* Badge notifikasi pesan belum dibalas pada menu Chat */}
+                      {/* Jumlah percakapan yang perlu dibalas */}
                       {!mini && it.id === "chat" && unread > 0 ? (
                         <span
+                          title={`${unread} percakapan perlu dibalas`}
                           style={{
                             minWidth: 18,
                             height: 18,
@@ -591,7 +593,12 @@ export default function PopuliApp() {
     if (!isMobile) setDrawerOpen(false);
   }, [isMobile]);
 
-  // Badge notifikasi global: hitung total pesan belum dibalas, poll tiap 10 detik.
+  // Keluar (atau sesi habis): draf balasan tidak boleh tertinggal untuk pemakai berikutnya.
+  useEffect(() => {
+    if (!currentUser) kosongkanDraf();
+  }, [currentUser]);
+
+  // Lencana menu Chat = angka tab "Perlu dibalas", disegarkan tiap 10 detik.
   const [unreadTotal, setUnreadTotal] = useState(0);
   useEffect(() => {
     if (!currentUser) return;
@@ -599,9 +606,9 @@ export default function PopuliApp() {
     const tick = () => {
       if (document.hidden) return; // jeda saat tab tak terlihat
       api
-        .conversations()
-        .then((cs) => {
-          if (alive) setUnreadTotal((cs || []).reduce((n, c) => n + (c.resolved ? 0 : c.unread || 0), 0));
+        .conversationsRingkas()
+        .then((r) => {
+          if (alive) setUnreadTotal(r?.reply || 0);
         })
         .catch(() => {});
     };

@@ -273,7 +273,7 @@ model Message {
   failedReason    String? // alasan gagal apa adanya dari vendor; diisi hanya saat deliveryStatus = failed
   createdAt       DateTime  @default(now())
 
-  @@index([contactId])
+  @@index([contactId, direction, createdAt]) // kotak masuk: services/percakapan.ts
   @@index([vendorMessageId])
   @@index([contactId, source, createdAt]) // untuk menghitung kuota balasan AI per kontak
   @@index([deliveryStatus, createdAt]) // untuk panel "gagal diantar" di Dashboard

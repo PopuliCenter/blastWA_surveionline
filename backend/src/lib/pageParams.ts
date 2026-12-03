@@ -10,6 +10,9 @@ export const CONTACT_PAGE_SIZES = [100, 500, 1000, 1500] as const;
 // Inbox Chat: ukuran halamannya tidak dipilih dari UI, tapi tetap dibatasi daftar-izin.
 export const CONVO_PAGE_SIZES = [100, 200, 500] as const;
 
+// Pesan dalam satu percakapan yang dimuat di Chat ("Muat pesan lebih lama" naik satu langkah).
+export const MESSAGE_LIMITS = [200, 500, 1000, 2000] as const;
+
 export function parsePage(raw: unknown): number {
   const n = Math.trunc(Number(raw));
   return Number.isFinite(n) && n >= 1 ? n : 1;
