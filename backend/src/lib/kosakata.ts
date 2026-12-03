@@ -48,8 +48,9 @@ const rapatkan = (kata: string): string => kata.replace(/(.)\1+/g, "$1");
 // prettier-ignore
 const SETUJU = new Set(
   [
-    "ya", "y", "iya", "iyah", "yap", "yup", "yes", "ok", "oke", "okay", "okey", "boleh", "mau", "pengen", "ingin",
-    "ikut", "ikutan", "bersedia", "setuju", "siap", "lanjut", "lanjutkan", "gas", "mulai", "daftar", "gabung",
+    "ya", "y", "iya", "iyah", "yap", "yup", "yes", "ok", "oke", "okay", "okey", "okeh", "okelah", "boleh", "mau", "pengen",
+    "ingin", "ikut", "ikutan", "bersedia", "berminat", "minat", "tertarik", "setuju", "siap", "sip", "lanjut",
+    "lanjutkan", "gas", "ayo", "yuk", "baik", "baiklah", "bisa", "nggih", "inggih", "mulai", "daftar", "gabung",
   ].map(rapatkan),
 );
 
@@ -57,13 +58,21 @@ const SETUJU = new Set(
 // prettier-ignore
 const PENYERTA = new Set(
   [
-    "saya", "aku", "sy", "kak", "kakak", "ka", "min", "admin", "pak", "bapak", "bu", "ibu", "mas", "mbak", "bang",
-    "gan", "sis", "dong", "deh", "dg", "dengan", "senang", "hati", "untuk", "isi", "mengisi", "ngisi", "survei",
-    "baru", "yang", "yg", "lagi", "formulir", "formulirnya", "form", "kirim", "kirimkan", "silakan", "silahkan",
+    "saya", "aku", "sy", "kami", "kak", "kakak", "ka", "kk", "min", "admin", "pak", "bapak", "bpk", "bu", "ibu", "mas",
+    "mbak", "mba", "mbk", "bang", "gan", "sis", "bos", "om", "tante", "bunda", "dek", "dong", "deh", "lah", "aja", "saja",
+    "banget", "balas", "ketik", "dg", "dengan", "senang", "hati", "untuk", "isi", "mengisi", "ngisi", "survei", "baru",
+    "yang", "yg", "lagi", "formulir", "form", "kirim", "kirimkan", "silakan", "silahkan",
   ].map(rapatkan),
 );
 
 const MAKS_KATA_SETUJU = 6;
+
+// "surveinya", "formulirnya" → "survei", "formulir". Hanya untuk kata-kata itu, dan hanya di sini:
+// di pencocokan kata pemicu "sudah saya isi surveinya" tidak boleh memulai survei.
+const pangkal = (kata: string): string => {
+  const k = kata.endsWith("nya") ? kata.slice(0, -3) : kata;
+  return ejaan.has(k) ? "survei" : k === "form" || k === "formulir" ? k : kata;
+};
 
 // Jawaban setuju atas sebuah ajakan. Ketat: SELURUH katanya harus ada di kamus, dengan sedikitnya
 // satu kata setuju. Satu kata di luar kamus ("ya tapi nanti", "tidak mau", "boleh tahu hadiahnya")
@@ -71,12 +80,15 @@ const MAKS_KATA_SETUJU = 6;
 // untuk pesan biasa.
 export function isSetuju(teks: string): boolean {
   if ((teks || "").includes("?")) return false;
-  const norm = bakukanPadanan(teks);
+  const norm = normalizeMessage(teks);
   if (!norm) return false;
-  const kata = norm.split(" ").map(rapatkan);
+  const kata = norm.split(" ").map((k) => rapatkan(pangkal(rapatkan(k))));
+  const rapi = kata.join(" ");
+  // "iya kak lagi isi", "saya baru ngisi" — sedang mengerjakannya, bukan minta dikirimi lagi.
+  if (/\b(lagi|baru) (isi|mengisi|ngisi|ikut|ikutan)\b/.test(rapi)) return false;
   return (
     kata.length <= MAKS_KATA_SETUJU &&
-    kata.some((k) => SETUJU.has(k)) &&
+    (kata.some((k) => SETUJU.has(k)) || rapi.includes("senang hati")) &&
     kata.every((k) => SETUJU.has(k) || PENYERTA.has(k))
   );
 }

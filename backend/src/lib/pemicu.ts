@@ -10,7 +10,7 @@
 // DM Instagram ikut memulai survei, dan sebaliknya.
 
 import type { Saluran } from "./saluranKontak.js";
-import { looksLikeQuestion, matchesTriggerInSentence } from "./surveyLogic.js";
+import { MAX_TRIGGER_SENTENCE_WORDS, looksLikeQuestion, matchesTriggerInSentence } from "./surveyLogic.js";
 import { normalizeMessage } from "./optOut.js";
 import { bakukanEjaan, bakukanPadanan } from "./kosakata.js";
 
@@ -71,10 +71,16 @@ export function cocokkanPemicu<S extends SurveiPemicu>(
     if (k) return { survey: s, kata: k };
   }
   if (looksLikeQuestion(t)) return null;
+  // Dihitung sekali, dan pesan panjang berhenti di sini: membakukan ulang teks ribuan huruf untuk
+  // setiap kata pemicu menahan proses lain.
+  const tb = baku(t);
+  if (!tb || tb.split(" ").length > MAX_TRIGGER_SENTENCE_WORDS) return null;
   const cocok: { survey: S; kata: string; frasa: string }[] = [];
   for (const s of surveys)
-    for (const k of kata(s))
-      if (matchesTriggerInSentence(baku(t), baku(k))) cocok.push({ survey: s, kata: k, frasa: baku(k) });
+    for (const k of kata(s)) {
+      const frasa = baku(k);
+      if (matchesTriggerInSentence(tb, frasa)) cocok.push({ survey: s, kata: k, frasa });
+    }
   const termuat = (a: string, b: string) => a !== b && ` ${b} `.includes(` ${a} `);
   const pilih = cocok.find((c) => !cocok.some((lain) => termuat(c.frasa, lain.frasa)));
   return pilih ? { survey: pilih.survey, kata: pilih.kata } : null;

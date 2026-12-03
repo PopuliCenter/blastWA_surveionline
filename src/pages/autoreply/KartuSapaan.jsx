@@ -11,19 +11,36 @@ const CONTOH = {
   judul: "Survei Contoh",
   kata: "isi survei",
 };
-const isi = (t) => t.replace(/\{(salam|judul|kata|kata_pemicu)\}/g, (_, k) => CONTOH[k === "kata_pemicu" ? "kata" : k]);
+// Isian yang tidak tersedia di suatu templat dikirim KOSONG — pratinjaunya harus sama.
+const isi = (t, isian) =>
+  t.replace(/\{(salam|judul|kata|kata_pemicu)\}/g, (_, k) => {
+    const nama = k === "kata_pemicu" ? "kata" : k;
+    return isian.includes(`{${nama}}`) ? CONTOH[nama] : "";
+  });
+const takTersedia = (t, isian) =>
+  [...new Set(t.match(/\{(?:salam|judul|kata|kata_pemicu)\}/g) || [])].filter(
+    (k) => !isian.includes(k === "{kata_pemicu}" ? "{kata}" : k),
+  );
 
 const TEMPLAT = [
   ["sebelumSurvei", "Sapaannya juga kata pemicu — dikirim tepat sebelum formulir", ["{salam}", "{judul}"]],
   ["adaSurvei", "Ada survei yang bisa diikuti", ["{salam}", "{judul}", "{kata}"]],
+  ["formulirMenunggu", "Formulirnya sudah dikirim dan belum diisi", ["{salam}", "{judul}"]],
   ["sudahMengisi", "Sudah mengisi survei yang berjalan", ["{salam}", "{judul}"]],
   ["tanpaSurvei", "Tidak ada survei yang bisa diikuti", ["{salam}"]],
 ];
 
-// Aturan Auto Reply yang kata kuncinya sapaan menang atas kartu ini — sebutkan, supaya tidak
-// terlihat seperti kartunya tidak bekerja.
-const KATA_SAPAAN =
-  /^(h?all?o+|hai|hi|hey|helo|hello|permisi|punten|p|(as+)?al?am.*|(selamat )?(pagi|siang|sore|malam))$/i;
+// Aturan Auto Reply yang menjawab sapaan lebih dulu menang atas kartu ini — sebutkan, supaya tidak
+// terlihat seperti kartunya tidak bekerja. Diuji dengan cara cocok yang sama seperti backend.
+const CONTOH_SAPAAN = (
+  "assalamualaikum|assalamu'alaikum|salam|shalom|halo|hallo|hai|hi|hei|hey|hello|permisi|punten|p|pagi|siang|sore|malam|" +
+  "selamat pagi|selamat siang|selamat sore|selamat malam"
+).split("|");
+const menjawab = (r, pesan) => {
+  const k = r.keyword.trim().toLowerCase();
+  if (!k) return false;
+  return r.matchType === "exact" ? pesan === k : r.matchType === "starts" ? pesan.startsWith(k) : pesan.includes(k);
+};
 
 export function KartuSapaan({ rules }) {
   const { data: d, error, setData } = useLoader(useCallback(() => api.balasanSapaan(), []));
@@ -44,7 +61,9 @@ export function KartuSapaan({ rules }) {
       setBusy(false);
     }
   };
-  const mendahului = rules.filter((r) => r.enabled && KATA_SAPAAN.test(r.keyword.trim()));
+  const mendahului = rules.filter(
+    (r) => r.enabled && [...CONTOH_SAPAAN, ...(d?.tambahan || [])].some((s) => menjawab(r, s)),
+  );
 
   return (
     <Card style={{ marginBottom: 16 }}>
@@ -81,7 +100,7 @@ export function KartuSapaan({ rules }) {
             </Button>
             <Toggle
               checked={d.aktif}
-              onChange={(v) => !busy && simpan({ ...d, aktif: v })}
+              onChange={(v) => !busy && simpan({ aktif: v })}
               label={d.aktif ? "Menyala" : "Mati"}
             />
           </div>
@@ -135,8 +154,13 @@ function ModalSapaan({ awal, busy, err, onClose, onSave }) {
               Kosongkan untuk teks bawaan. Isian: {isian.join(", ")}.
               {kunci === "adaSurvei" ? " Balasan YA juga diterima, jadi sebutkan salah satunya." : ""}
               <span style={{ display: "block", marginTop: 4, whiteSpace: "pre-wrap", color: theme.text }}>
-                {isi(f[kunci].trim() || TEMPLAT_SAPAAN_BAWAAN[kunci])}
+                {isi(f[kunci].trim() || TEMPLAT_SAPAAN_BAWAAN[kunci], isian)}
               </span>
+              {takTersedia(f[kunci], isian).length ? (
+                <span style={{ display: "block", marginTop: 4, color: theme.red }}>
+                  {takTersedia(f[kunci], isian).join(", ")} tidak tersedia di teks ini dan akan kosong.
+                </span>
+              ) : null}
             </span>
           }
         />
@@ -173,7 +197,10 @@ function ModalSapaan({ awal, busy, err, onClose, onSave }) {
         <Button variant="ghost" onClick={onClose}>
           Batal
         </Button>
-        <Button onClick={() => onSave({ ...f, tambahan: daftar })} disabled={busy}>
+        <Button
+          onClick={() => onSave({ ...Object.fromEntries(TEMPLAT.map(([k]) => [k, f[k]])), tambahan: daftar })}
+          disabled={busy}
+        >
           {busy ? "Menyimpan..." : "Simpan"}
         </Button>
       </div>

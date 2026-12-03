@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isiTemplatSapaan, kenaliSapaan, TEMPLAT_SAPAAN_BAWAAN } from "../src/lib/sapaan.js";
+import { isiTemplatSapaan, kenaliSapaan, tanpaSalam, TEMPLAT_SAPAAN_BAWAAN } from "../src/lib/sapaan.js";
 // @ts-expect-error modul JS frontend tanpa tipe
 import { TEMPLAT_SAPAAN_BAWAAN as BAWAAN_LAYAR } from "../../src/pages/autoreply/templatSapaan.js";
 
@@ -18,6 +18,22 @@ describe("kenaliSapaan — pesan yang hanya menyapa", () => {
     ["samlekum", ISLAM],
     ["ass wr wb", ISLAM],
     ["salam", "Wa'alaikumsalam"],
+    ["Assalamu'alaikum wr. wb., selamat siang bapak ibu admin", `${ISLAM}, selamat siang`],
+    ["Assalamu'alaikum warahmatullahi wabarakatuh, selamat pagi bapak dan ibu semua", `${ISLAM}, selamat pagi`],
+    ["Assamualaikum", ISLAM],
+    ["Assalamualaikun", ISLAM],
+    ["As-salamu'alaikum", ISLAM],
+    ["aslm wr wb", ISLAM],
+    ["Assalamualaikum ww", ISLAM],
+    ["Assalamu'alaikum wa rahmatullahi wa barakatuh", ISLAM],
+    ["Assalamualaikum Assalamualaikum", ISLAM],
+    ["السلام عليكم ورحمة الله وبركاته", ISLAM],
+    ["السلام عليكم selamat pagi", `${ISLAM}, selamat pagi`],
+    ["Good afternoon", "Selamat siang"],
+    ["Halo kk", "Halo"],
+    ["Selamat siang bpk/ibu", "Selamat siang"],
+    ["Salam sejahtera bagi kita semua", "Salam sejahtera"],
+    ["Om Swastiastu om", "Om swastiastu"],
     ["Salam sejahtera untuk kita semua", "Salam sejahtera"],
     ["Shalom, selamat pagi", "Shalom, selamat pagi"],
     ["Om Swastiastu", "Om swastiastu"],
@@ -53,6 +69,13 @@ describe("kenaliSapaan — pesan yang hanya menyapa", () => {
     "salam buat pak Prabowo",
     "as roma",
     "asam",
+    "alamat",
+    "islam",
+    "malaikat",
+    "aslinya",
+    "asal mana kak",
+    "salam mukim",
+    "kuliah di semarang",
     "halo halo halo halo halo halo halo halo halo",
   ])("bukan sapaan saja: %s", (teks) => {
     expect(kenaliSapaan(teks)?.murni ?? false).toBe(false);
@@ -69,6 +92,16 @@ describe("kenaliSapaan — pesan yang hanya menyapa", () => {
     expect(kenaliSapaan("Tabik pun kak", ["tabik pun"])).toEqual({ salam: "Halo", murni: true });
     expect(kenaliSapaan("tabik pun, kapan hasilnya", ["tabik pun"])).toBeNull();
     expect(kenaliSapaan("halo", ["", "  "])).toEqual({ salam: "Halo", murni: true });
+  });
+});
+
+describe("tanpaSalam", () => {
+  it("menyisakan isi di luar salam; null bila tidak ada salamnya", () => {
+    expect(tanpaSalam("Ya, selamat siang")).toBe("ya");
+    expect(tanpaSalam("Assalamualaikum wr wb, saya mau ikut")).toBe("saya mau ikut");
+    expect(tanpaSalam("selamat siang ya kak")).toBe("kak");
+    expect(tanpaSalam("Halo, ya")).toBe("ya");
+    expect(tanpaSalam("saya mau ikut")).toBeNull();
   });
 });
 

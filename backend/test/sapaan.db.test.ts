@@ -58,7 +58,7 @@ describe.skipIf(!URL_UJI)("balasan sapaan", () => {
     panggilanAi.length = 0;
   });
   afterEach(async () => {
-    await S.simpanPengaturanSapaan(S.skemaSapaan.parse({}));
+    await prisma.botConfig.updateMany({ data: { balasanSapaan: {} } });
     await prisma.survey.updateMany({ where: { id: { in: surveiDibuat } }, data: { status: "closed" } });
   });
 
@@ -212,10 +212,94 @@ describe.skipIf(!URL_UJI)("balasan sapaan", () => {
     await kirim(c, "punten");
     expect(ke(c)).toEqual(["Balasan aturan"]);
 
-    await S.simpanPengaturanSapaan({ ...(await S.bacaPengaturanSapaan()), aktif: false });
+    await S.simpanPengaturanSapaan({ aktif: false });
     const d = nomorBaru();
     await kirim(d, "halo");
     expect(ke(d)).toEqual(["Jawaban AI"]);
+  });
+
+  it.each(["Ya, selamat siang", "Assalamualaikum, saya mau ikut", "pagi kak, mau isi surveinya"])(
+    "persetujuan bersama salam setelah diajak: '%s' → formulir",
+    async (balas) => {
+      await survei();
+      const hp = nomorBaru();
+      await kirim(hp, "halo");
+      await kirim(hp, balas);
+      expect(ke(hp).at(-1)).toBe("[flow]");
+      expect(panggilanAi).toEqual([]);
+    },
+  );
+
+  it("salam biasa setelah diajak bukan persetujuan", async () => {
+    const s = await survei();
+    const hp = nomorBaru();
+    await kirim(hp, "halo");
+    for (const t of ["selamat siang ya kak", "halo, boleh?", "halo, tidak mau"]) await kirim(hp, t);
+    expect(await prisma.surveyResponse.count({ where: { surveyId: s.id } })).toBe(0);
+  });
+
+  it("menyapa saat formulirnya masih ditunggu: diingatkan formulir itu, bukan 'belum ada survei' atau survei lain", async () => {
+    const lama = await survei({ triggerKeywords: ["isi lama"] });
+    await survei({ triggerKeywords: ["isi baru"] });
+    const hp = nomorBaru();
+    await kirim(hp, "isi lama");
+    await prisma.survey.update({ where: { id: lama.id }, data: { triggerEnabled: false } });
+    await kirim(hp, "selamat siang");
+    expect(ke(hp)[1]).toContain(`Formulir *${lama.title}* yang kami kirim sebelumnya`);
+    await kirim(hp, "ya");
+    expect(ke(hp)[2]).toBe("[flow]");
+    const respons = await prisma.surveyResponse.findMany({ where: { contact: { phone: hp } } });
+    expect(respons).toMatchObject([{ surveyId: lama.id, kataPemicu: "isi lama" }]);
+  });
+
+  it("dikabari survei berakhir tanpa ajakan, lalu survei baru dibuka: sapaannya dijawab ajakan", async () => {
+    const tutup = await survei({ status: "closed", triggerKeywords: ["isi tutup"], pesanSurveiBerakhir: "Berakhir." });
+    const hp = nomorBaru();
+    await kirim(hp, "isi tutup");
+    expect(ke(hp)).toEqual(["Berakhir."]);
+    expect(tutup.status).toBe("closed");
+    await survei();
+    await kirim(hp, "halo");
+    expect(ke(hp)[1]).toContain("Balas *YA*");
+  });
+
+  it("salam dan kata pemicu yang tiba bersamaan: satu respons, dan ajakan tidak menyusul surveinya", async () => {
+    for (let i = 0; i < 5; i++) {
+      terkirim.length = 0;
+      const s = await survei({ mode: "chat", flowId: null });
+      const hp = nomorBaru();
+      await prisma.contact.create({ data: { phone: hp } });
+      await Promise.all([kirim(hp, "Assalamualaikum"), kirim(hp, "isi survey")]);
+      const iMulai = ke(hp).findIndex((t) => t.includes("Nama?"));
+      expect(iMulai).toBeGreaterThanOrEqual(0);
+      expect(
+        ke(hp)
+          .slice(iMulai + 1)
+          .join(),
+      ).not.toContain("Balas *YA*");
+      expect(await prisma.surveyResponse.count({ where: { surveyId: s.id, contact: { phone: hp } } })).toBe(1);
+      await prisma.survey.update({ where: { id: s.id }, data: { status: "closed" } });
+    }
+  });
+
+  it("yang baru ditolak kuota provinsinya tidak diajak ke survei yang sama", async () => {
+    const s = await survei();
+    await prisma.kuotaProvinsi.create({ data: { surveyId: s.id, kodeProvinsi: "32", target: 0 } });
+    const hp = nomorBaru();
+    const k = await prisma.contact.create({ data: { phone: hp } });
+    await prisma.surveyResponse.create({
+      data: {
+        surveyId: s.id,
+        contactId: k.id,
+        kodeProvinsi: "32",
+        completedAt: new Date(),
+        ditolakKuotaPada: new Date(),
+        alasanDitolakKuota: "provinsi",
+        currentStep: 1,
+      },
+    });
+    await kirim(hp, "selamat siang");
+    expect(ke(hp)[0]).toContain("belum ada survei yang bisa diikuti");
   });
 
   it("pertanyaan yang diawali sapaan tetap ke Agen AI", async () => {
@@ -227,9 +311,12 @@ describe.skipIf(!URL_UJI)("balasan sapaan", () => {
 
   it("templat dan sapaan tambahan dari pengaturan dipakai; pengaturan rusak dibaca bawaan", async () => {
     await survei();
-    await S.simpanPengaturanSapaan(
-      S.skemaSapaan.parse({ tambahan: ["Tabik Pun!", "tabik pun", "👍"], adaSurvei: "{salam}, balas {kata}" }),
-    );
+    await S.simpanPengaturanSapaan({ tambahan: ["Tabik Pun!", "tabik pun", "👍"], adaSurvei: "{salam}, balas {kata}" });
+    // Menyimpan sakelarnya saja tidak mengembalikan teks dan kosakata ke keadaan lama.
+    await S.simpanPengaturanSapaan({ aktif: true });
+    expect(await S.simpanPengaturanSapaan({ tambahan: ["привет"] })).toEqual({
+      galat: expect.stringContaining("huruf Latin"),
+    });
     expect((await S.bacaPengaturanSapaan()).tambahan).toEqual(["tabik pun"]);
     const hp = nomorBaru();
     await kirim(hp, "tabik pun kak");

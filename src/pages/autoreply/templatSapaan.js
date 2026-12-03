@@ -4,6 +4,8 @@ export const TEMPLAT_SAPAAN_BAWAAN = {
   sebelumSurvei: "{salam}. 🙏 Terima kasih sudah menghubungi Populi Center. Berikut survei kami:",
   adaSurvei:
     "{salam}. 🙏 Terima kasih sudah menghubungi Populi Center.\n\nSaat ini kami sedang mengadakan survei: *{judul}*. Balas *YA* atau *{kata}* untuk ikut.",
+  formulirMenunggu:
+    "{salam}. 🙏 Formulir *{judul}* yang kami kirim sebelumnya masih bisa diisi. Balas *YA* bila ingin kami kirimkan ulang.",
   sudahMengisi:
     "{salam}. 🙏 Terima kasih, jawaban Anda untuk *{judul}* sudah kami terima. Saat ini belum ada survei lain yang bisa diikuti.",
   tanpaSurvei:

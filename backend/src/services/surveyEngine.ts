@@ -45,7 +45,7 @@ import {
 import { provinsiDariTitik } from "./petaProvinsi.js";
 import { botSedangDiam } from "./modeBot.js";
 import { bacaPengaturanSapaan, type PengaturanSapaan } from "./balasanSapaan.js";
-import { isiTemplatSapaan, kenaliSapaan } from "../lib/sapaan.js";
+import { isiTemplatSapaan, kenaliSapaan, tanpaSalam } from "../lib/sapaan.js";
 import { perbaruiProfilInstagram, profilKedaluwarsa } from "./profilInstagram.js";
 import {
   validateAnswer,
@@ -117,6 +117,27 @@ async function doOptIn(
 // dicatat (null) memakai mode surveinya, sama dengan lib/jalurRespons.ts labelAsal.
 function caraForm(r: { metode: string | null; survey: { mode: string } }): boolean {
   return (r.metode ?? (r.survey.mode === "flow" ? "form" : "chatbot")) === "form";
+}
+
+// Survei ini dikirim sebagai formulir WhatsApp Flow kepada alamat ini? Instagram, Qontak, dan Baileys
+// tidak punya Flow: di sana survei mode Form berjalan sebagai chatbot.
+function bisaKirimFormulir(s: { mode: string; flowId: string | null }, vendor: string, phone: string): boolean {
+  return (
+    s.mode === "flow" &&
+    Boolean(s.flowId) &&
+    typeof getProvider(vendor).sendFlow === "function" &&
+    !apakahInstagram(phone)
+  );
+}
+
+// Sesi chat yang sudah lebih dari 24 jam tidak disentuh: dilihat dari jawaban terakhirnya.
+async function sesiDitinggalkan(r: { id: string; startedAt: Date }): Promise<boolean> {
+  const terakhir = await prisma.answer.findFirst({
+    where: { responseId: r.id },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  return Date.now() - (terakhir?.createdAt ?? r.startedAt).getTime() > SEHARI_MS;
 }
 
 export async function handleInboundEvents(events: NormalizedInbound[]): Promise<void> {
@@ -196,6 +217,7 @@ async function tulisPesanMasuk(data: Prisma.MessageUncheckedCreateInput): Promis
 
 async function handleMessage(ev: NormalizedInbound): Promise<void> {
   if (!ev.from) return;
+  const mulaiProses = new Date();
 
   // Kontak Instagram disimpan dengan alamat "ig:<IGSID>" — TIDAK PERNAH lewat normalizePhone,
   // yang akan mengubah ID-nya menjadi nomor HP palsu (lib/saluranKontak.ts).
@@ -370,14 +392,20 @@ async function handleMessage(ev: NormalizedInbound): Promise<void> {
   )
     active = null;
 
+  // Sesi chat di survei yang sudah DITUTUP dan ditinggalkan lebih dari 24 jam dilepas tanpa kabar
+  // "jawaban Anda tidak dihitung": pesan yang datang berminggu-minggu kemudian ("isi survei", "halo")
+  // bukan jawaban survei lama. Pesannya diproses seperti dari orang tanpa sesi.
+  if (active && !caraForm(active) && active.survey.status === "closed" && (await sesiDitinggalkan(active))) {
+    if (!(await tolakKarenaKuota(active.id, ALASAN_DITUTUP))) return;
+    active = null;
+  }
+
   if (active) {
     if (caraForm(active)) {
       // Formulir masih ditunggu. Bila responden mengirim kata kunci pemicu lagi
       // (formulir tak jadi diisi / chat dihapus / pesan hilang), kirim ulang formulirnya.
-      const sapaan = await sapaanDari(contact, ev.text);
-      const cocok =
-        (await findTriggeredSurvey(ev.text ?? "", saluranDari(phone))) ??
-        (await ajakanDisetujui(contact.id, phone, ev.text));
+      const sapaan = await sapaanDari(contact, ev.text, mulaiProses);
+      const cocok = await surveiDiminta(contact.id, phone, ev.text);
       // Kata pemicu survei yang tidak boleh diikuti dari saluran ini: diam, tanpa balasan apa pun.
       if (cocok && "diam" in cocok) return;
       const again = cocok?.survey;
@@ -390,7 +418,7 @@ async function handleMessage(ev: NormalizedInbound): Promise<void> {
           ...(again.id === active.surveyId
             ? { warisan: active }
             : { blast: await blastTerkirimKe(contact.id, again.id) }),
-          pemicu: tandaPemicu(again, cocok!.kata),
+          pemicu: cocok!.kata ? tandaPemicu(again, cocok!.kata) : undefined,
           sapaan,
         });
         return;
@@ -450,12 +478,8 @@ async function handleMessage(ev: NormalizedInbound): Promise<void> {
   // Reply / Agen AI, bukan dibalas pembuka yang langsung disusul kata penutup.
   // Pesan yang hanya menyapa dibalas salamnya (lib/sapaan.ts): sebelum formulir bila sapaan itu
   // juga memulai survei, atau bersama arahan survei di langkah 4.
-  const sapaan = await sapaanDari(contact, ev.text);
-  // Tanpa kata pemicu, jawaban setuju ("ya", "mau kak") atas ajakan yang baru dikirim bot
-  // diperlakukan sama seperti mengetik kata pemicu yang disebut di ajakan itu.
-  const cocok =
-    (await findTriggeredSurvey(ev.text ?? "", saluranDari(phone))) ??
-    (await ajakanDisetujui(contact.id, phone, ev.text));
+  const sapaan = await sapaanDari(contact, ev.text, mulaiProses);
+  const cocok = await surveiDiminta(contact.id, phone, ev.text);
   // Kata pemicu survei yang diatur untuk saluran LAIN ("WhatsApp saja" diketik lewat DM
   // Instagram, atau sebaliknya): diam total — tidak dimulai, dan tidak jatuh ke Auto Reply,
   // Agen AI, maupun balasan bawaan. Pesannya tetap tercatat di kotak masuk.
@@ -472,7 +496,7 @@ async function handleMessage(ev: NormalizedInbound): Promise<void> {
     // balasan atas broadcast, walau jalannya lewat sini dan bukan langkah 3.
     await startSurvey(triggered, contact.id, phone, ev.vendor, {
       blast: await blastTerkirimKe(contact.id, triggered.id),
-      pemicu: tandaPemicu(triggered, cocok!.kata),
+      pemicu: cocok!.kata ? tandaPemicu(triggered, cocok!.kata) : undefined,
       sapaan,
     });
     return;
@@ -645,15 +669,19 @@ async function balasOtomatis(
   else if (apakahInstagram(phone) && text.trim()) await balasBawaanInstagram(vendor, phone, contactId);
 }
 
-type Sapaan = { salam: string; murni: boolean; atur: PengaturanSapaan };
+type Sapaan = { salam: string; murni: boolean; atur: PengaturanSapaan; mulaiProses: Date };
 
 // Sapaan di pesan ini; null bila bukan, fiturnya dimatikan, atau orangnya sedang berhenti
 // berlangganan (ia tidak boleh diajak ikut survei hanya karena menyapa).
-async function sapaanDari(contact: { subscribed: boolean }, teks: string | undefined): Promise<Sapaan | null> {
+async function sapaanDari(
+  contact: { subscribed: boolean },
+  teks: string | undefined,
+  mulaiProses: Date,
+): Promise<Sapaan | null> {
   if (!teks?.trim() || !contact.subscribed) return null;
   const atur = await bacaPengaturanSapaan();
   const s = atur.aktif ? kenaliSapaan(teks, atur.tambahan) : null;
-  return s ? { ...s, atur } : null;
+  return s ? { ...s, atur, mulaiProses } : null;
 }
 
 // Sapa balik + arahan sesuai keadaan survei bagi orang ini. true = sudah ditangani, termasuk saat
@@ -665,20 +693,47 @@ async function balasSapaan(vendor: string, phone: string, contactId: string, s: 
     where: { contactId, direction: "out", createdAt: { gte: new Date(Date.now() - JEDA_SAPAAN_MS) } },
     orderBy: { createdAt: "desc" },
     take: 200,
-    select: { isBot: true, payload: true },
+    select: { isBot: true, payload: true, deliveryStatus: true },
   });
   if (keluar[0] && !keluar[0].isBot) return false;
-  // Pesan "survei berakhir" sudah mengabarkan hal yang sama — ada-tidaknya survei dan cara ikutnya.
-  if (keluar.some((m) => (m.payload as { berakhirSurveyId?: unknown } | null)?.berakhirSurveyId)) return true;
   const saluran = saluranDari(phone);
-  const ajakan = await ajakanSurveiTerbaru(contactId, saluran, { lewatiYangPernahDiisi: true });
+
+  // Formulirnya masih ditunggu: ingatkan formulir itu, jangan tawarkan survei lain (memulai yang lain
+  // membuang formulir yang belum diisi) dan jangan katakan "belum ada survei".
+  const menunggu = await prisma.surveyResponse.findFirst({
+    where: {
+      contactId,
+      completedAt: null,
+      startedAt: { gte: new Date(Date.now() - SEHARI_MS) },
+      survey: { status: "active", saluranSurvei: { in: ["semua", saluran] } },
+      OR: [{ metode: "form" }, { metode: null, survey: { mode: "flow" } }],
+    },
+    orderBy: { startedAt: "desc" },
+    select: { kataPemicu: true, survey: { select: { id: true, title: true } } },
+  });
+  if (menunggu) {
+    const { id, title } = menunggu.survey;
+    const teks = isiTemplatSapaan("formulirMenunggu", s.atur.formulirMenunggu, { salam: s.salam, judul: title });
+    await kirimSapaan(vendor, phone, contactId, teks, { ajakanSurveyId: id, ajakanKata: menunggu.kataPemicu ?? "" });
+    return true;
+  }
+
+  const ajakan = await ajakanSurveiTerbaru(contactId, phone, vendor, { lewatiYangPernahDiisi: true });
+  // Pesan "survei berakhir" sudah mengabarkan hal yang sama — kecuali sesudahnya ada survei baru
+  // yang belum sempat ditawarkan, atau pesannya gagal sampai.
+  const sudahDikabari = keluar.some((m) => {
+    const p = m.payload as { berakhirSurveyId?: unknown; ajakanSurveyId?: unknown } | null;
+    return p?.berakhirSurveyId && m.deliveryStatus !== "failed" && (!ajakan || p.ajakanSurveyId === ajakan.surveyId);
+  });
+  if (sudahDikabari) return true;
   if (ajakan) {
     const teks = isiTemplatSapaan("adaSurvei", s.atur.adaSurvei, {
       salam: s.salam,
       judul: ajakan.judul,
       kata: ajakan.kata,
     });
-    await kirimSapaan(vendor, phone, contactId, teks, { ajakanSurveyId: ajakan.surveyId, ajakanKata: ajakan.kata });
+    const penanda = { ajakanSurveyId: ajakan.surveyId, ajakanKata: ajakan.kata };
+    await kirimSapaan(vendor, phone, contactId, teks, penanda, s.mulaiProses);
     return true;
   }
   const diisi = await prisma.surveyResponse.findFirst({
@@ -707,8 +762,12 @@ async function kirimSapaan(
   contactId: string,
   teks: string,
   penanda: Record<string, string> = {},
+  // Batal bila kontak ini memulai survei sejak saat itu: "Assalamualaikum" dan "isi survei" yang tiba
+  // bersamaan diproses berdampingan, dan ajakan "Balas YA" tidak boleh menyusul formulirnya.
+  batalBilaMulaiSejak?: Date,
 ): Promise<void> {
   await kirimSekali(vendor, phone, contactId, {
+    batalBilaMulaiSejak,
     kunci: `sapaan:${contactId}`,
     teks,
     sejak: new Date(Date.now() - JEDA_SAPAAN_MS),
@@ -784,6 +843,7 @@ async function kirimSekali(
     sudah: Prisma.MessageWhereInput;
     penanda?: Record<string, string>;
     gagal: string;
+    batalBilaMulaiSejak?: Date | undefined;
   },
 ): Promise<void> {
   const baris = await prisma.$transaction(async (tx) => {
@@ -798,6 +858,14 @@ async function kirimSekali(
       select: { id: true },
     });
     if (sudah) return null;
+    if (
+      p.batalBilaMulaiSejak &&
+      (await tx.surveyResponse.findFirst({
+        where: { contactId, startedAt: { gte: p.batalBilaMulaiSejak } },
+        select: { id: true },
+      }))
+    )
+      return null;
     return tx.message.create({
       data: {
         contactId,
@@ -812,7 +880,14 @@ async function kirimSekali(
     });
   });
   if (!baris) return;
-  const hasil = await getProvider(vendor).sendText({ to: phone, text: p.teks });
+  // Galat jaringan dicatat sebagai gagal, bukan dilempar: barisnya sudah tertulis, dan tanpa status
+  // gagal ia menahan balasan berikutnya sampai jedanya lewat.
+  const hasil = await getProvider(vendor)
+    .sendText({ to: phone, text: p.teks })
+    .catch((err: unknown) => {
+      logError("backend", err, { kunci: p.kunci });
+      return { vendorMessageId: "", status: "failed" as const, raw: { error: String(err) } };
+    });
   await prisma.message.update({
     where: { id: baris.id },
     data: {
@@ -1008,11 +1083,17 @@ async function startSurvey(
     return;
   }
 
-  if (opsi.sapaan) {
+  // Salam dikirim SESUDAH responsnya tercatat dan sebelum formulir/pertanyaannya: selama menunggu
+  // vendor mengirim salam, pesan kedua yang menyusul harus sudah melihat sesinya — kalau tidak, ia
+  // memulai survei yang sama sekali lagi. Salam yang gagal tidak boleh membatalkan surveinya.
+  const kirimSalam = async (): Promise<void> => {
+    if (!opsi.sapaan) return;
     const { salam, atur } = opsi.sapaan;
     const teks = isiTemplatSapaan("sebelumSurvei", atur.sebelumSurvei, { salam, judul: survey.title });
-    await kirimSapaan(vendor, phone, contactId, teks);
-  }
+    await kirimSapaan(vendor, phone, contactId, teks).catch((err: unknown) =>
+      logError("backend", err, { surveyId: survey.id }),
+    );
+  };
 
   // Asal responden, dicatat sekali saat dimulai (lib/jalurRespons.ts).
   const asal = tentukanJalur({ kontak, blastPada: opsi.blast?.pada, warisan: opsi.warisan });
@@ -1031,7 +1112,7 @@ async function startSurvey(
   // Formulir hanya bila vendornya punya WhatsApp Flow. Instagram tidak punya, jadi survei
   // mode Form di sana selalu berjalan sebagai chatbot — pemeriksaan alamat di sini hanya
   // pagar tambahan bila kelak adaptornya berubah.
-  if (survey.mode === "flow" && survey.flowId && typeof provider.sendFlow === "function" && !apakahInstagram(phone)) {
+  if (survey.flowId && bisaKirimFormulir(survey, vendor, phone) && provider.sendFlow) {
     const resp = await prisma.surveyResponse.create({
       data: {
         surveyId: survey.id,
@@ -1045,6 +1126,7 @@ async function startSurvey(
         metode: "form",
       },
     });
+    await kirimSalam();
     const body = survey.description ? `${survey.title}\n\n${survey.description}` : survey.title;
     const flowInput = {
       to: phone,
@@ -1119,6 +1201,7 @@ async function startSurvey(
       metode: "chatbot",
     },
   });
+  await kirimSalam();
   await habiskanIklan(contactId, kontak?.iklanPada);
   const first = formatQuestion(pertama);
   // Responden Instagram boleh mendapat pembuka sendiri: di sana survei selalu chatbot, dan
@@ -1787,12 +1870,30 @@ async function kirimPesanBerakhir(
   // Bila ada survei lain yang bisa diikuti, kabar "sudah berakhir" disusul ajakan ke survei itu —
   // mis. formulir November yang baru dikirim saat survei Desember berjalan. Tanpa ajakan, orang
   // yang jelas bersedia mengisi berhenti di kabar penolakan.
-  const ajakan = await ajakanSurveiTerbaru(contactId, saluranDari(phone), { kecualiSurveyId: surveyId });
+  const ajakan = await ajakanSurveiTerbaru(contactId, phone, vendor, { kecualiSurveyId: surveyId });
   const berakhir = teksSurveiBerakhir(teksSurvei, judulDijawab);
   await reply(vendor, phone, ajakan ? `${berakhir}\n\n${ajakan.teks}` : berakhir, contactId, "survey", {
     berakhirSurveyId: surveyId,
     ...(ajakan ? { ajakanSurveyId: ajakan.surveyId, ajakanKata: ajakan.kata } : {}),
   });
+}
+
+// "Ya", "mau kak" — juga yang dibuka atau ditutup salam: "Ya, selamat siang".
+async function setujuIkut(teks: string): Promise<boolean> {
+  if (isSetuju(teks)) return true;
+  // Tanda tanya diperiksa di teks asli: menyisihkan salam ikut membuang tanda bacanya.
+  if (teks.includes("?") || teks.length > 200) return false;
+  const sisa = tanpaSalam(teks, (await bacaPengaturanSapaan()).tambahan);
+  return sisa !== null && isSetuju(sisa);
+}
+
+// Survei yang diminta pesan ini: lewat kata pemicu, atau lewat persetujuan ("ya") atas ajakan yang
+// baru dikirim bot — diperlakukan sama seperti mengetik kata pemicu yang disebut di ajakan itu.
+// Kata pemicu survei saluran LAIN berarti diam, kecuali pesannya memang menjawab ajakan bot.
+async function surveiDiminta(contactId: string, phone: string, teks: string | undefined) {
+  const pemicu = await findTriggeredSurvey(teks ?? "", saluranDari(phone));
+  if (pemicu && !("diam" in pemicu)) return pemicu;
+  return (await ajakanDisetujui(contactId, phone, teks)) ?? pemicu;
 }
 
 // Survei yang baru saja ditawarkan kepada kontak ini dan sekarang ia setujui ("ya", "mau kak").
@@ -1803,7 +1904,7 @@ async function kirimPesanBerakhir(
 //   • ada blast yang terkirim sesudahnya (blast tidak tercatat di tabel Message);
 //   • surveinya sudah tidak bisa diikuti dari saluran ini.
 async function ajakanDisetujui(contactId: string, phone: string, teks: string | undefined) {
-  if (!teks || !isSetuju(teks)) return null;
+  if (!teks || !(await setujuIkut(teks))) return null;
   const terakhir = await prisma.message.findFirst({
     where: { contactId, direction: "out" },
     orderBy: { createdAt: "desc" },
@@ -1822,7 +1923,6 @@ async function ajakanDisetujui(contactId: string, phone: string, teks: string | 
     where: {
       id: p.ajakanSurveyId,
       status: "active",
-      triggerEnabled: true,
       saluranSurvei: { in: ["semua", saluranDari(phone)] },
     },
     include: { questions: { orderBy: { order: "asc" } } },
@@ -1841,10 +1941,13 @@ async function ajakanDisetujui(contactId: string, phone: string, teks: string | 
 // datang dari jalur lain. Seri: urutan di daftar. Tanpa kata seperti itu: kata pemicu pertama.
 async function ajakanSurveiTerbaru(
   contactId: string,
-  saluran: Saluran,
+  phone: string,
+  vendor: string,
   // lewatiYangPernahDiisi: survei boleh-ulang yang sudah ia isi pun tidak ditawarkan lagi.
   opsi: { kecualiSurveyId?: string; lewatiYangPernahDiisi?: boolean },
 ): Promise<{ surveyId: string; judul: string; kata: string; teks: string } | null> {
+  const saluran = saluranDari(phone);
+  const kontak = await prisma.contact.findUnique({ where: { id: contactId }, select: { attributes: true } });
   const daftar = await prisma.survey.findMany({
     where: {
       ...(opsi.kecualiSurveyId ? { id: { not: opsi.kecualiSurveyId } } : {}),
@@ -1872,8 +1975,11 @@ async function ajakanSurveiTerbaru(
       : kata[0];
     if (!pilihan || !adaPertanyaanBerlaku(s.questions, saluran)) continue;
     if ((s.oncePerContact || opsi.lewatiYangPernahDiisi) && (await sudahPernahDiterima(s.id, contactId))) continue;
-    if (!(await bolehMulaiSurvei(s.id, null)).boleh) continue;
-    const formulir = s.mode === "flow" && Boolean(s.flowId) && saluran === "whatsapp";
+    // Provinsinya sudah diketahui (atribut impor, atau respons sebelumnya): orang yang baru ditolak
+    // kuota provinsinya tidak diajak ke survei yang sama lalu ditolak sekali lagi.
+    const kodeProv = await provinsiAwal(s.id, contactId, kontak?.attributes);
+    if (!(await bolehMulaiSurvei(s.id, kodeProv)).boleh) continue;
+    const formulir = bisaKirimFormulir(s, vendor, phone);
     const teks = teksAjakanSurvei({ judul: s.title, kata: pilihan, formulir });
     return { surveyId: s.id, judul: s.title, kata: pilihan, teks };
   }

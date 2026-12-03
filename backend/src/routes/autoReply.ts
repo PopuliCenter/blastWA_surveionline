@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { prisma } from "../db.js";
 import { adaSurveiBerjalan, bacaModeBot, simpanModeBot } from "../services/modeBot.js";
-import { bacaPengaturanSapaan, saranSapaan, simpanPengaturanSapaan, skemaSapaan } from "../services/balasanSapaan.js";
+import { bacaPengaturanSapaan, saranSapaan, simpanPengaturanSapaan } from "../services/balasanSapaan.js";
 
 const ruleSchema = z.object({
   name: z.string().min(1),
@@ -59,9 +59,10 @@ export async function autoReplyRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/balasan-sapaan", bacaPengaturanSapaan);
 
   app.put("/api/balasan-sapaan", async (req, reply) => {
-    const parsed = skemaSapaan.safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
-    return simpanPengaturanSapaan(parsed.data);
+    const parsed = z.record(z.string(), z.unknown()).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Pengaturan sapaan tidak terbaca." });
+    const hasil = await simpanPengaturanSapaan(parsed.data);
+    return "galat" in hasil ? reply.code(400).send({ error: hasil.galat }) : hasil.data;
   });
 
   app.get("/api/balasan-sapaan/saran", saranSapaan);

@@ -14,14 +14,21 @@ const templat = z.string().max(1000).default("");
 export const skemaSapaan = z.object({
   aktif: z.boolean().default(true),
   // Sapaan khas responden di luar kamus bawaan (lib/sapaan.ts). Yang seluruhnya tanda baca/emoji
-  // dibuang: setelah dinormalisasi isinya kosong dan tidak akan pernah cocok.
+  // dibuang: setelah dinormalisasi isinya kosong dan tidak akan pernah cocok. Yang berhuruf tetapi
+  // bukan huruf Latin ditolak dengan penjelasan, bukan dibuang diam-diam.
   tambahan: z
-    .array(z.string().trim().max(40))
-    .max(100)
+    .array(z.string().trim().max(40, "Sapaan tambahan paling panjang 40 karakter."))
+    .max(100, "Sapaan tambahan paling banyak 100.")
+    .superRefine((a, ctx) => {
+      const asing = a.find((t) => /\p{L}/u.test(t) && !normalizeMessage(t));
+      if (asing)
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Sapaan tambahan "${asing}" harus memakai huruf Latin.` });
+    })
     .default([])
     .transform((a) => [...new Set(a.map(normalizeMessage).filter(Boolean))]),
   sebelumSurvei: templat,
   adaSurvei: templat,
+  formulirMenunggu: templat,
   sudahMengisi: templat,
   tanpaSurvei: templat,
 });
@@ -33,13 +40,25 @@ export async function bacaPengaturanSapaan(): Promise<PengaturanSapaan> {
   return hasil.success ? hasil.data : skemaSapaan.parse({});
 }
 
-export async function simpanPengaturanSapaan(p: PengaturanSapaan): Promise<PengaturanSapaan> {
-  await prisma.botConfig.upsert({
-    where: { id: ID },
-    create: { id: ID, balasanSapaan: p },
-    update: { balasanSapaan: p },
+// Hanya kolom yang dikirim yang berubah: sakelar dan jendela teks disimpan terpisah, dan layar yang
+// sudah lama terbuka tidak boleh mengembalikan templat yang baru disunting operator lain. Dikunci
+// supaya dua penyimpanan bersamaan tidak saling menimpa. Galat validasi = pesan untuk layar.
+export async function simpanPengaturanSapaan(
+  ubahan: Record<string, unknown>,
+): Promise<{ data: PengaturanSapaan } | { galat: string }> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('balasan-sapaan', 0))`;
+    const cfg = await tx.botConfig.findUnique({ where: { id: ID }, select: { balasanSapaan: true } });
+    const lama = skemaSapaan.safeParse(cfg?.balasanSapaan ?? {});
+    const hasil = skemaSapaan.safeParse({ ...(lama.success ? lama.data : {}), ...ubahan });
+    if (!hasil.success) return { galat: hasil.error.issues[0]?.message ?? "Pengaturan sapaan tidak sah." };
+    await tx.botConfig.upsert({
+      where: { id: ID },
+      create: { id: ID, balasanSapaan: hasil.data },
+      update: { balasanSapaan: hasil.data },
+    });
+    return { data: hasil.data };
   });
-  return bacaPengaturanSapaan();
 }
 
 // Pesan pembuka pendek yang sering dikirim responden tetapi belum dikenali sebagai apa pun — bahan
