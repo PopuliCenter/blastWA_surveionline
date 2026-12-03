@@ -12,6 +12,7 @@
 import type { Saluran } from "./saluranKontak.js";
 import { looksLikeQuestion, matchesTriggerInSentence } from "./surveyLogic.js";
 import { normalizeMessage } from "./optOut.js";
+import { bakukanEjaan, bakukanPadanan } from "./kosakata.js";
 
 export const SALURAN_SURVEI = ["semua", "whatsapp", "instagram"] as const;
 export type SaluranSurvei = (typeof SALURAN_SURVEI)[number];
@@ -55,9 +56,12 @@ type SurveiPemicu = { triggerKeywords?: string[] | null };
 // umum. Selain itu urutan tetap yang menentukan (urutan survei, lalu urutan kata di daftar),
 // sama seperti dulu: "pilkada" dan "isi survei" tidak saling memuat, jadi panjangnya tidak
 // berarti apa-apa — dan survei ditutup yang TERBARU tetap didahulukan.
+//
+// `baku` menyeragamkan ejaan kedua sisi sebelum dibandingkan (langkah 3 saja); bawaannya harfiah.
 export function cocokkanPemicu<S extends SurveiPemicu>(
   teks: string,
   surveys: readonly S[],
+  baku: (teks: string) => string = normalizeMessage,
 ): { survey: S; kata: string } | null {
   const t = teks.trim().toLowerCase();
   if (!t) return null;
@@ -70,7 +74,7 @@ export function cocokkanPemicu<S extends SurveiPemicu>(
   const cocok: { survey: S; kata: string; frasa: string }[] = [];
   for (const s of surveys)
     for (const k of kata(s))
-      if (matchesTriggerInSentence(t, kunciPemicu(k))) cocok.push({ survey: s, kata: k, frasa: normalizeMessage(k) });
+      if (matchesTriggerInSentence(baku(t), baku(k))) cocok.push({ survey: s, kata: k, frasa: baku(k) });
   const termuat = (a: string, b: string) => a !== b && ` ${b} `.includes(` ${a} `);
   const pilih = cocok.find((c) => !cocok.some((lain) => termuat(c.frasa, lain.frasa)));
   return pilih ? { survey: pilih.survey, kata: pilih.kata } : null;
@@ -80,14 +84,22 @@ export function cocokkanPemicu<S extends SurveiPemicu>(
 // yang boleh didahulukan: kata pemicu yang sama dipakai dua survei (WhatsApp saja dan Instagram
 // saja) memulai survei milik saluran pengirimnya. Bila hanya survei saluran lain yang cocok,
 // hasilnya "diam" — pesannya tidak dijawab sama sekali.
+//
+// Dicoba bertingkat: harfiah, lalu ejaan diseragamkan ("isi quisioner" ↔ "isi kuesioner"), lalu
+// kuesioner = survei. Tingkat berikutnya hanya dicapai bila tidak ada yang cocok sebelumnya, untuk
+// saluran MANA PUN — jadi kamus ejaan tidak pernah mengubah survei, penanda, atau "diam" yang
+// sudah ditentukan kata pemicu yang ditulis tim.
 export function cocokkanPemicuSaluran<S extends SurveiPemicu & { saluranSurvei?: unknown }>(
   teks: string,
   surveys: readonly S[],
   saluran: Saluran,
 ): { survey: S; kata: string } | { diam: true } | null {
   const boleh = surveys.filter((s) => saluranSurveiBoleh(s.saluranSurvei, saluran));
-  const cocok = cocokkanPemicu(teks, boleh);
-  if (cocok) return cocok;
   const lain = surveys.filter((s) => !saluranSurveiBoleh(s.saluranSurvei, saluran));
-  return cocokkanPemicu(teks, lain) ? { diam: true } : null;
+  for (const baku of [normalizeMessage, bakukanEjaan, bakukanPadanan]) {
+    const cocok = cocokkanPemicu(teks, boleh, baku);
+    if (cocok) return cocok;
+    if (cocokkanPemicu(teks, lain, baku)) return { diam: true };
+  }
+  return null;
 }

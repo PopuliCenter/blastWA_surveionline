@@ -1004,9 +1004,11 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
               hint={
                 <span style={{ lineHeight: 1.5 }}>
                   Dikirim bila seseorang mengetik kata pemicu survei ini, membalas blastnya, atau mengirim formulir yang
-                  terlanjur dibuka — setelah survei ditutup. Jawaban yang masuk setelah ditutup tetap disimpan, tetapi
-                  tidak ikut ekspor, Google Sheets, maupun kuota. Tidak dikirim bila "Bot diam saat tidak ada survei
-                  berjalan" dinyalakan di halaman Auto Reply.
+                  terlanjur dibuka — setelah survei ditutup. Orang yang baru mengirim jawaban juga diberi tahu judul
+                  survei yang dijawabnya, dan bila ada survei lain yang berjalan, pesan ini disusul cara ikut survei itu
+                  (cukup balas YA). Jawaban yang masuk setelah ditutup tetap disimpan, tetapi tidak ikut ekspor, Google
+                  Sheets, maupun kuota. Tidak dikirim bila "Bot diam saat tidak ada survei berjalan" dinyalakan di
+                  halaman Auto Reply.
                 </span>
               }
             />

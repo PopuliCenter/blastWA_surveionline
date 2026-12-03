@@ -6,6 +6,10 @@ import {
   rapikanLabelPemicu,
   saluranSurveiBoleh,
 } from "../src/lib/pemicu.js";
+import { isSetuju } from "../src/lib/kosakata.js";
+import { PESAN_SURVEI_BERAKHIR_BAWAAN, teksAjakanSurvei, teksSurveiBerakhir } from "../src/lib/ajakanSurvei.js";
+// @ts-expect-error modul JS frontend tanpa tipe
+import { PESAN_SURVEI_BERAKHIR_BAWAAN as BAWAAN_EDITOR } from "../../src/pages/survey/constants.js";
 
 const s = (id: string, triggerKeywords: string[], saluranSurvei = "semua") => ({ id, triggerKeywords, saluranSurvei });
 
@@ -78,6 +82,88 @@ describe("saluran survei", () => {
 
   it("pesan biasa yang tidak cocok kata pemicu mana pun tetap null (jatuh ke Auto Reply)", () => {
     expect(cocokkanPemicuSaluran("halo", [s("wa", ["isi survei"], "whatsapp")], "instagram")).toBeNull();
+  });
+});
+
+describe("kamus ejaan — hanya bila tidak ada kata pemicu yang cocok harfiah", () => {
+  const cari = (teks: string, daftar: ReturnType<typeof s>[], saluran: "whatsapp" | "instagram" = "whatsapp") =>
+    cocokkanPemicuSaluran(teks, daftar, saluran);
+
+  it("salah eja survei/kuesioner tetap memulai survei", () => {
+    const daftar = [s("a", ["isi survei"])];
+    for (const t of ["isi survay", "Isi servei", "mau isi survey kak", "isi quisioner", "saya mau isi kuisioner"])
+      expect(cari(t, daftar), t).toMatchObject({ kata: "isi survei" });
+    expect(cari("isi quisioner", [s("a", ["isi kuesioner"])])).toMatchObject({ kata: "isi kuesioner" });
+  });
+
+  it("kata yang ditulis tim menang atas kamus: survei, penanda, dan 'diam' tidak berubah", () => {
+    const daftar = [s("umum", ["survei"]), s("kuesioner", ["isi kuesioner"])];
+    expect(cari("mau isi kuesioner", daftar)).toMatchObject({ survey: { id: "kuesioner" } });
+    expect(cari("mau isi quisioner", daftar)).toMatchObject({ survey: { id: "kuesioner" } });
+    const ig = [s("wa", ["survei"], "whatsapp"), s("ig", ["isi kuesioner"], "instagram")];
+    expect(cari("isi kuesioner", ig)).toEqual({ diam: true });
+  });
+
+  it("pertanyaan, penolakan, dan kata politik tidak ikut memulai", () => {
+    const daftar = [s("a", ["survei"])];
+    for (const t of ["kuesioner apa ini?", "sudah isi kuisioner", "soal hak angket DPR", "hasil polling"])
+      expect(cari(t, daftar), t).toBeNull();
+  });
+});
+
+describe("isSetuju", () => {
+  it("jawaban setuju yang lazim", () => {
+    for (const t of [
+      "Ya",
+      "YAAA",
+      "iya kak",
+      "mau",
+      "Boleh min",
+      "ok",
+      "okee",
+      "siap",
+      "saya mau ikut survey baru",
+      "*YA*",
+    ])
+      expect(isSetuju(t), t).toBe(true);
+  });
+  it("bukan persetujuan", () => {
+    for (const t of [
+      "",
+      "👍",
+      "tidak",
+      "tidak mau",
+      "ga ikut",
+      "ya tapi nanti",
+      "ya sudah",
+      "boleh tahu hadiahnya",
+      "ikut apa",
+      "ya?",
+      "survei",
+      "kak",
+      "terima kasih",
+    ])
+      expect(isSetuju(t), t).toBe(false);
+  });
+});
+
+describe("pesan survei berakhir & ajakan", () => {
+  it("menyebut survei yang dijawab; tanpa jawaban baru teksnya tetap", () => {
+    expect(teksSurveiBerakhir(null)).toBe(PESAN_SURVEI_BERAKHIR_BAWAAN);
+    expect(teksSurveiBerakhir("Khusus.")).toBe("Khusus.");
+    expect(teksSurveiBerakhir("Khusus.", "Survei *A*")).toBe(
+      "Khusus.\n\nJawaban yang baru Anda kirim adalah untuk *Survei A*.",
+    );
+    expect(teksSurveiBerakhir("", "Survei A")).toContain("untuk *Survei A*. Survei tersebut sudah berakhir");
+  });
+  it("teks bawaan di editor survei sama dengan yang dikirim backend", () => {
+    expect(BAWAAN_EDITOR).toBe(PESAN_SURVEI_BERAKHIR_BAWAAN);
+  });
+  it("langkah ajakan mengikuti cara mengisinya", () => {
+    const a = teksAjakanSurvei({ judul: "Survei B", kata: "survey", formulir: true });
+    expect(a).toContain("1. Balas *YA* atau *survey*");
+    expect(a).toContain("Formulir yang lama tidak perlu diisi lagi.");
+    expect(teksAjakanSurvei({ judul: "Survei B", kata: "survey", formulir: false })).not.toContain("ormulir");
   });
 });
 

@@ -43,7 +43,8 @@ vi.mock("../src/services/autoResponder.js", () => ({
   },
 }));
 
-import { OPT_OUT_REPLY } from "../src/lib/optOut.js";
+import { OPT_IN_REPLY, OPT_OUT_REPLY } from "../src/lib/optOut.js";
+import { PESAN_SURVEI_BERAKHIR_BAWAAN, teksAjakanSurvei, teksSurveiBerakhir } from "../src/lib/ajakanSurvei.js";
 
 type Engine = typeof import("../src/services/surveyEngine.js");
 type Db = typeof import("../src/db.js");
@@ -186,7 +187,7 @@ describe.skipIf(!URL_UJI)("survei yang sudah ditutup", () => {
     });
     blastDibuat.push(b.id);
     await kirim(hp, "ya");
-    expect(teksKe(hp)).toEqual([K.PESAN_SURVEI_BERAKHIR_BAWAAN]);
+    expect(teksKe(hp)).toEqual([PESAN_SURVEI_BERAKHIR_BAWAAN]);
     expect(await prisma.surveyResponse.count({ where: { surveyId: s.id } })).toBe(0);
   });
 
@@ -242,7 +243,7 @@ describe.skipIf(!URL_UJI)("survei yang sudah ditutup", () => {
     expect(r.ditolakKuotaPada).not.toBeNull();
     expect(r.alasanDitolakKuota).toBe("ditutup");
     expect(r.answers.map((a) => a.value)).toEqual(["Budi"]);
-    expect(teksKe(hp)).toEqual([K.PESAN_SURVEI_BERAKHIR_BAWAAN]);
+    expect(teksKe(hp)).toEqual([teksSurveiBerakhir(null, s.title)]);
     expect(keSheets).toEqual([]);
   });
 
@@ -261,7 +262,7 @@ describe.skipIf(!URL_UJI)("survei yang sudah ditutup", () => {
     expect(r.alasanDitolakKuota).toBe("ditutup");
     expect(r.answers).toHaveLength(2);
     expect(keSheets).toEqual([]);
-    expect(teksKe(hp)).toEqual(["Maaf, survei sudah ditutup."]);
+    expect(teksKe(hp)).toEqual([teksSurveiBerakhir("Maaf, survei sudah ditutup.", s.title)]);
 
     // Tombol formulir di template blast ditekan lagi: tidak ada respons baru, tidak dibalas dua kali.
     await kirimFormulir(hp, { flow_token: `srv_${s.id}`, ...isian });
@@ -307,9 +308,9 @@ describe.skipIf(!URL_UJI)("survei yang sudah ditutup", () => {
       // Kata pemicu yang disebut: memuat "survei/survey" dan paling pendek — bukan sapaan, dan
       // bukan kata khas QR (orangnya akan tercatat berpenanda QR).
       expect(teksKe(hp)).toEqual([
-        `Survei November sudah berakhir.
+        `${teksSurveiBerakhir("Survei November sudah berakhir.", lama.s.title)}
 
-${engine.teksAjakanSurvei("isi survey")}`,
+${teksAjakanSurvei({ judul: baru.s.title, kata: "isi survey", formulir: false })}`,
       ]);
     });
 
@@ -325,7 +326,99 @@ ${engine.teksAjakanSurvei("isi survey")}`,
         data: { surveyId: sudah.s.id, contactId: kontak.id, completedAt: new Date(), currentStep: 2 },
       });
       await lama.kirimLagi();
-      expect(teksKe(hp)).toEqual(["Survei November sudah berakhir."]);
+      expect(teksKe(hp)).toEqual([teksSurveiBerakhir("Survei November sudah berakhir.", lama.s.title)]);
+    });
+
+    // Diajak, lalu menjawab wajar alih-alih mengetik kata pemicunya.
+    async function diajak() {
+      const hp = nomorBaru();
+      const lama = await formulirLamaDikirim(hp);
+      const baru = await survei({ status: "active", mode: "flow" });
+      await lama.kirimLagi();
+      expect(teksKe(hp)[0]).toContain("Balas *YA*");
+      terkirim.length = 0;
+      const respons = () => prisma.surveyResponse.findMany({ where: { surveyId: baru.s.id, contact: { phone: hp } } });
+      return { hp, lama, baru, respons };
+    }
+
+    it.each(["Ya", "mau kak", "daftar"])(
+      "'%s' setelah diajak → formulir survei baru, berpenanda kata di ajakan",
+      async (balas) => {
+        const { hp, baru, respons } = await diajak();
+        await kirim(hp, balas);
+        expect(teksKe(hp)).toHaveLength(1);
+        expect(teksKe(hp)[0]).toMatch(/^\[flow resp_/);
+        expect(await respons()).toMatchObject([{ kataPemicu: baru.kata }]);
+        expect(panggilanAi).toEqual([]);
+      },
+    );
+
+    it("'ya' saat formulir survei itu masih ditunggu: formulirnya dikirim ulang", async () => {
+      const hp = nomorBaru();
+      const lama = await formulirLamaDikirim(hp);
+      const baru = await survei({ status: "active", mode: "flow" });
+      await kirim(hp, baru.kata);
+      await lama.kirimLagi();
+      terkirim.length = 0;
+      await kirim(hp, "ya");
+      expect(teksKe(hp)[0]).toMatch(/^\[flow resp_/);
+      expect(await prisma.surveyResponse.count({ where: { surveyId: baru.s.id } })).toBe(1);
+    });
+
+    it("'ya' yang menjawab pesan LAIN tidak memulai survei: balasan operator, ajakan basi, blast sesudahnya", async () => {
+      const a = await diajak();
+      const kontak = await prisma.contact.findUniqueOrThrow({ where: { phone: a.hp } });
+      const pesan = await prisma.message.create({
+        data: { contactId: kontak.id, direction: "out", vendor: "meta", text: "Apakah hadiahnya sudah diterima?" },
+      });
+      await kirim(a.hp, "ya");
+      expect(await a.respons()).toEqual([]);
+      expect(panggilanAi).toEqual(["ya"]);
+      // Tanpa pesan operator & balasan AI itu, tetapi ajakannya sudah lewat sehari.
+      await prisma.message.deleteMany({
+        where: { contactId: kontak.id, direction: "out", createdAt: { gte: pesan.createdAt } },
+      });
+      await prisma.message.updateMany({
+        where: { contactId: kontak.id, direction: "out" },
+        data: { createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000) },
+      });
+      await kirim(a.hp, "ya");
+      expect(await a.respons()).toEqual([]);
+
+      const b = await diajak();
+      const kontakB = await prisma.contact.findUniqueOrThrow({ where: { phone: b.hp } });
+      const blast = await prisma.blast.create({
+        data: {
+          vendor: "meta",
+          recipients: { create: { contactId: kontakB.id, vendor: "meta", status: "sent", terkirimPada: new Date() } },
+        },
+      });
+      blastDibuat.push(blast.id);
+      await kirim(b.hp, "ya");
+      expect(await b.respons()).toEqual([]);
+    });
+
+    it("penolakan, STOP, dan survei yang keburu ditutup tidak memulai survei", async () => {
+      const a = await diajak();
+      await kirim(a.hp, "tidak mau");
+      expect(await a.respons()).toEqual([]);
+      const b = await diajak();
+      await prisma.survey.update({ where: { id: b.baru.s.id }, data: { status: "closed" } });
+      await kirim(b.hp, "ya");
+      expect(await b.respons()).toEqual([]);
+      const c = await diajak();
+      await kirim(c.hp, "stop");
+      await kirim(c.hp, "mulai");
+      expect(teksKe(c.hp)).toEqual([OPT_OUT_REPLY, OPT_IN_REPLY]);
+      expect(await c.respons()).toEqual([]);
+    });
+
+    it("'ya' tanpa pernah diajak tetap pesan biasa", async () => {
+      const { s } = await survei({ status: "active" });
+      const hp = nomorBaru();
+      await kirim(hp, "ya");
+      expect(panggilanAi).toEqual(["ya"]);
+      expect(await prisma.surveyResponse.count({ where: { surveyId: s.id } })).toBe(0);
     });
   });
 
@@ -357,7 +450,7 @@ ${engine.teksAjakanSurvei("isi survey")}`,
     await kirim(hp, `stop ${kata}`);
     const kontak = await prisma.contact.findUniqueOrThrow({ where: { phone: hp } });
     expect(kontak.subscribed).toBe(false);
-    expect(teksKe(hp)).not.toContain(K.PESAN_SURVEI_BERAKHIR_BAWAAN);
+    expect(teksKe(hp)).not.toContain(PESAN_SURVEI_BERAKHIR_BAWAAN);
   });
 
   it("formulir Flow dengan consent 'Tidak' setelah ditutup: ikut ditandai ditutup, tidak ke Sheets", async () => {
@@ -374,7 +467,7 @@ ${engine.teksAjakanSurvei("isi survey")}`,
     expect(r.alasanDitolakKuota).toBe("ditutup");
     expect(r.consentDitolak).toBe(true);
     expect(keSheets).toEqual([]);
-    expect(teksKe(hp)).toEqual([K.PESAN_SURVEI_BERAKHIR_BAWAAN]);
+    expect(teksKe(hp)).toEqual([PESAN_SURVEI_BERAKHIR_BAWAAN]);
 
     await kirimFormulir(hp, { flow_token: `srv_${s.id}`, ...isian });
     expect(await prisma.surveyResponse.count({ where: { surveyId: s.id } })).toBe(1);
@@ -394,7 +487,7 @@ ${engine.teksAjakanSurvei("isi survey")}`,
     expect(teksKe(hp)).toEqual([
       `Survei formulir sudah berakhir.
 
-${engine.teksAjakanSurvei(lain.kata)}`,
+${teksAjakanSurvei({ judul: lain.s.title, kata: lain.kata, formulir: false })}`,
     ]);
     expect(panggilanAi).toEqual([]);
     await prisma.survey.update({ where: { id: lain.s.id }, data: { status: "closed" } });

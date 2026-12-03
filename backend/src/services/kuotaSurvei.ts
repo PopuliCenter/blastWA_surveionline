@@ -101,14 +101,6 @@ export function pesanKuotaPenuh(teksSurvei: string | null | undefined): string {
 export const ALASAN_DITUTUP = "ditutup";
 export type AlasanTolak = "global" | "provinsi" | typeof ALASAN_DITUTUP;
 
-// Kembar PESAN_SURVEI_BERAKHIR_BAWAAN di src/pages/survey/constants.js.
-export const PESAN_SURVEI_BERAKHIR_BAWAAN =
-  "Terima kasih atas minat Anda. Survei ini sudah berakhir, sehingga kami tidak dapat menerima jawaban baru. 🙏";
-
-export function pesanSurveiBerakhir(teksSurvei: string | null | undefined): string {
-  return teksSurvei?.trim() || PESAN_SURVEI_BERAKHIR_BAWAAN;
-}
-
 // Keadaan kuota seluruh survei yang BERJALAN. Dipakai Agen AI untuk berhenti membalas
 // ketika tak ada lagi responden yang bisa diterima.
 //
