@@ -166,13 +166,98 @@
   }
 }
 
-/* Pemakai yang meminta transparansi dikurangi mendapat kartu padat. Pemilih digandakan supaya menang
-   atas ketiga blok tema di atas tanpa !important. */
+/* ===== Gaya tampilan: standar | kaca =====
+   Terpisah dari terang/gelap: data-gaya="kaca" pada <html> bekerja di kedua tema. Tanpa atribut itu,
+   semua token di bawah menunjuk warna padat yang sudah ada, jadi tampilan standar tidak berubah.
+
+   Kaca hanya untuk lapisan yang MENGAMBANG — sidebar, bilah lengket, modal, laci ponsel — ditambah
+   kartu angka ringkasan tanpa blur. Tabel, daftar, isi Chat, dan kolom isian tetap padat: dibaca
+   lama, dan blur di puluhan kartu membuat gulir tersendat. */
+:root {
+  --latar: var(--bg);
+  --melayang: var(--surface);
+  --melayang-tebal: var(--surface);
+  --garis-melayang: var(--border);
+  --bilah: var(--bg);
+  --buram: none;
+  --kartu-ringkas: var(--surface);
+  --bayang-melayang: var(--shadow-card);
+}
+
+:root[data-gaya="kaca"] {
+  --latar: transparent;
+  --buram: blur(18px) saturate(1.4);
+  --melayang: rgba(255, 255, 255, 0.6);
+  /* Modal berisi formulir berlapis di atas halaman yang digelapkan, jadi jauh lebih pekat. */
+  --melayang-tebal: rgba(255, 255, 255, 0.9);
+  --garis-melayang: rgba(255, 255, 255, 0.9);
+  --bilah: rgba(245, 247, 251, 0.8);
+  --kartu-ringkas: rgba(255, 255, 255, 0.72);
+  --bayang-melayang: inset 0 1px 0 rgba(255, 255, 255, 0.9), var(--shadow-float);
+  --overlay: rgba(15, 23, 42, 0.3);
+  /* Teks sekunder diperdalam: di atas cahaya latar, abu standar jatuh di bawah 4.5:1. */
+  --text-muted: #526075;
+  --cahaya-biru: rgba(127, 176, 255, 0.36);
+  --cahaya-oranye: rgba(255, 154, 92, 0.24);
+}
+
+:root[data-gaya="kaca"][data-theme="dark"] {
+  --melayang: rgba(18, 26, 42, 0.55);
+  --melayang-tebal: rgba(18, 26, 42, 0.88);
+  --garis-melayang: rgba(255, 255, 255, 0.13);
+  --bilah: rgba(11, 17, 32, 0.76);
+  --kartu-ringkas: rgba(26, 35, 53, 0.62);
+  --bayang-melayang: inset 0 1px 0 rgba(255, 255, 255, 0.1), var(--shadow-float);
+  --overlay: rgba(2, 6, 16, 0.55);
+  --text-muted: #a3b1c6;
+  --cahaya-biru: rgba(47, 111, 214, 0.34);
+  --cahaya-oranye: rgba(232, 97, 28, 0.26);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-gaya="kaca"]:not([data-theme="light"]) {
+    --melayang: rgba(18, 26, 42, 0.55);
+    --melayang-tebal: rgba(18, 26, 42, 0.88);
+    --garis-melayang: rgba(255, 255, 255, 0.13);
+    --bilah: rgba(11, 17, 32, 0.76);
+    --kartu-ringkas: rgba(26, 35, 53, 0.62);
+    --bayang-melayang: inset 0 1px 0 rgba(255, 255, 255, 0.1), var(--shadow-float);
+    --overlay: rgba(2, 6, 16, 0.55);
+    --text-muted: #a3b1c6;
+    --cahaya-biru: rgba(47, 111, 214, 0.34);
+    --cahaya-oranye: rgba(232, 97, 28, 0.26);
+  }
+}
+
+/* Cahaya biru dan oranye Populi di belakang halaman — tanpa warna di baliknya, kaca tidak terlihat
+   sebagai kaca. Lapisan tersendiri yang diam (bukan background-attachment: fixed, yang dilukis ulang
+   di tiap gulir). */
+:root[data-gaya="kaca"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(46rem 40rem at 0% 100%, var(--cahaya-biru), transparent 70%),
+    radial-gradient(40rem 34rem at 4% -6%, var(--cahaya-oranye), transparent 68%),
+    radial-gradient(52rem 44rem at 104% 30%, var(--cahaya-biru), transparent 70%);
+}
+
+/* Pemakai yang meminta transparansi dikurangi mendapat lapisan padat. Pemilih digandakan supaya menang
+   atas semua blok di atas tanpa !important. */
 @media (prefers-reduced-transparency: reduce) {
-  :root:root:root {
+  :root:root:root:root {
     --glass: var(--surface);
     --glass-line: var(--border);
     --glass-isi: var(--surface);
+    --latar: var(--bg);
+    --melayang: var(--surface);
+    --melayang-tebal: var(--surface);
+    --garis-melayang: var(--border);
+    --bilah: var(--bg);
+    --buram: none;
+    --kartu-ringkas: var(--surface);
   }
 }
 

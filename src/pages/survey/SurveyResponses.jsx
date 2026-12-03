@@ -11,6 +11,7 @@ import {
 import { confirmDialog } from "../../lib/confirm";
 import { labelNomor, namaAtauNomor } from "../../lib/labelNomor";
 import {
+  buram,
   Button,
   Badge,
   Notice,
@@ -233,7 +234,8 @@ export function SurveyResponses({ survey, onClose }) {
           position: "sticky",
           top: isMobile ? 48 : 0,
           zIndex: 30,
-          background: theme.bg,
+          background: theme.bilah,
+          ...buram,
           borderBottom: `1px solid ${theme.border}`,
           padding: isMobile ? "10px 0" : "14px 0",
           marginBottom: 16,

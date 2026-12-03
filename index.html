@@ -18,6 +18,7 @@
       try {
         var t = localStorage.getItem("populi.tema");
         if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
+        if (localStorage.getItem("populi.gaya") === "kaca") document.documentElement.setAttribute("data-gaya", "kaca");
       } catch (e) {}
     </script>
   </head>

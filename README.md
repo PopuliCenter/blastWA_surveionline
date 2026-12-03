@@ -60,7 +60,7 @@
 
 ### Platform
 - **Multi‑vendor**: Meta Cloud API + Qontak (BSP) lewat abstraksi adapter — kredensial **terenkripsi (AES‑256‑GCM)**.
-- **Auth JWT** + peran (superadmin/admin/viewer). UI **responsif** (desktop & ponsel).
+- **Auth JWT** + peran (superadmin/admin/viewer). UI **responsif** (desktop & ponsel). Tema terang/gelap/ikut sistem, dan gaya **standar** atau **kaca** (dipilih di kaki sidebar).
 
 ---
 

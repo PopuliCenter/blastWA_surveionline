@@ -14,6 +14,9 @@ import {
   useIsMobile,
   temaTersimpan,
   pasangTema,
+  gayaTersimpan,
+  pasangGaya,
+  buram,
 } from "./lib/ui";
 import { LegalModal } from "./lib/legal";
 import { canSeePage } from "./lib/izinHalaman";
@@ -228,11 +231,18 @@ function Sidebar({
     pasangTema(v);
     setTema(v);
   };
+  // Standar atau kaca; berlaku di terang maupun gelap.
+  const [gaya, setGaya] = useState(gayaTersimpan);
+  const gantiGaya = () => {
+    const v = gaya === "kaca" ? "standar" : "kaca";
+    pasangGaya(v);
+    setGaya(v);
+  };
 
   const asideStyle = mobile
     ? {
         width: "100%",
-        background: theme.surface,
+        background: "transparent", // warnanya dari laci pembungkusnya
         padding: "16px 14px",
         boxSizing: "border-box",
         display: "flex",
@@ -241,7 +251,7 @@ function Sidebar({
       }
     : {
         width: mini ? 74 : 250,
-        background: theme.surface,
+        background: theme.melayang,
         borderRight: `1px solid ${theme.border}`,
         padding: mini ? "18px 10px" : "18px 14px",
         position: "sticky",
@@ -432,6 +442,7 @@ function Sidebar({
           alignItems: "center",
           gap: 10,
           flexDirection: mini ? "column" : "row",
+          flexWrap: mini ? "nowrap" : "wrap",
         }}
       >
         <div
@@ -467,45 +478,70 @@ function Sidebar({
             <div style={{ fontSize: 11.5, color: theme.textMuted }}>{currentUser.role}</div>
           </div>
         ) : null}
-        <button
-          onClick={onChangePassword}
-          title="Ganti password"
+        {/* Baris sendiri di bawah nama: empat ikon sebaris dengannya memeras nama jadi satu huruf. */}
+        <div
           style={{
-            border: "none",
-            background: "transparent",
-            cursor: "pointer",
-            color: theme.textMuted,
             display: "flex",
+            alignItems: "center",
+            gap: 10,
+            flexDirection: mini ? "column" : "row",
+            ...(mini ? {} : { flexBasis: "100%", justifyContent: "space-between" }),
           }}
         >
-          <Icon name="settings" size={17} />
-        </button>
-        <button
-          onClick={gantiTema}
-          title={`Tampilan: ${temaNama[tema]}. Klik untuk ${temaNama[temaBerikut[tema]]}.`}
-          style={{
-            border: "none",
-            background: "transparent",
-            cursor: "pointer",
-            color: theme.textMuted,
-            display: "flex",
-          }}
-        >
-          <Icon name={temaIkon[tema]} size={17} />
-        </button>
-        <button
-          onClick={onLogout}
-          title="Keluar"
-          style={{
-            border: "none",
-            background: "transparent",
-            cursor: "pointer",
-            color: theme.textMuted,
-            display: "flex",
-          }}
-        >
-          <Icon name="logout" size={18} />
-        </button>
+          <button
+            onClick={onChangePassword}
+            title="Ganti password"
+            style={{
+              border: "none",
+              background: "transparent",
+              cursor: "pointer",
+              color: theme.textMuted,
+              display: "flex",
+            }}
+          >
+            <Icon name="settings" size={17} />
+          </button>
+          <button
+            onClick={gantiTema}
+            title={`Tampilan: ${temaNama[tema]}. Klik untuk ${temaNama[temaBerikut[tema]]}.`}
+            style={{
+              border: "none",
+              background: "transparent",
+              cursor: "pointer",
+              color: theme.textMuted,
+              display: "flex",
+            }}
+          >
+            <Icon name={temaIkon[tema]} size={17} />
+          </button>
+          <button
+            onClick={gantiGaya}
+            aria-pressed={gaya === "kaca"}
+            title={gaya === "kaca" ? "Gaya: kaca. Klik untuk standar." : "Gaya: standar. Klik untuk kaca."}
+            style={{
+              border: "none",
+              background: "transparent",
+              cursor: "pointer",
+              color: gaya === "kaca" ? theme.primary : theme.textMuted,
+              display: "flex",
+            }}
+          >
+            <Icon name="layers" size={17} />
+          </button>
+          <button
+            onClick={onLogout}
+            title="Keluar"
+            style={{
+              border: "none",
+              background: "transparent",
+              cursor: "pointer",
+              color: theme.textMuted,
+              display: "flex",
+            }}
+          >
+            <Icon name="logout" size={18} />
+          </button>
+        </div>
       </div>
     </aside>
   );
@@ -641,7 +677,7 @@ export default function PopuliApp() {
       <div
         style={{
           minHeight: "100vh",
-          background: theme.bg,
+          background: theme.latar,
           display: "flex",
           justifyContent: "center",
           alignItems: "center",
@@ -654,7 +690,7 @@ export default function PopuliApp() {
 
   if (isMobile) {
     return (
-      <div style={{ minHeight: "100vh", background: theme.bg, color: theme.text, fontFamily: fontStack }}>
+      <div style={{ minHeight: "100vh", background: theme.latar, color: theme.text, fontFamily: fontStack }}>
         <header
           style={{
             position: "sticky",
@@ -664,7 +700,8 @@ export default function PopuliApp() {
             alignItems: "center",
             gap: 12,
             padding: "11px 14px",
-            background: theme.surface,
+            background: theme.melayangTebal,
+            ...buram,
             borderBottom: `1px solid ${theme.border}`,
           }}
         >
@@ -700,7 +737,8 @@ export default function PopuliApp() {
                 bottom: 0,
                 width: 270,
                 maxWidth: "84vw",
-                background: theme.surface,
+                background: theme.melayangTebal,
+                ...buram,
                 zIndex: 55,
                 boxShadow: theme.shadowFloat,
                 overflowY: "auto",
@@ -730,7 +768,7 @@ export default function PopuliApp() {
 
   return (
     <div
-      style={{ display: "flex", minHeight: "100vh", background: theme.bg, color: theme.text, fontFamily: fontStack }}
+      style={{ display: "flex", minHeight: "100vh", background: theme.latar, color: theme.text, fontFamily: fontStack }}
     >
       <Sidebar
         active={active}

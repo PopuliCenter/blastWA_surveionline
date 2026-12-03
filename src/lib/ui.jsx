@@ -46,7 +46,20 @@ export const theme = {
   glassBiru: "var(--glass-biru)",
   glassOranye: "var(--glass-oranye)",
   shadowFloat: "var(--shadow-float)",
+  // Lapisan yang berubah menjadi kaca pada gaya "kaca" dan padat pada gaya standar (index.css).
+  // Pakai HANYA untuk yang mengambang; isi yang dibaca lama tetap `surface`.
+  latar: "var(--latar)", // latar halaman
+  melayang: "var(--melayang)", // sidebar
+  melayangTebal: "var(--melayang-tebal)", // modal, laci & kepala ponsel: pekat, ada isi di baliknya
+  garisMelayang: "var(--garis-melayang)",
+  bilah: "var(--bilah)", // bilah lengket di atas isi yang bergulir
+  kartuRingkas: "var(--kartu-ringkas)", // kartu angka — tanpa blur
+  bayangMelayang: "var(--bayang-melayang)",
 };
+
+// Blur latar untuk lapisan di atas; "none" pada gaya standar. Elemen ber-backdrop-filter menjadi acuan
+// bagi anak `position: fixed` di dalamnya, jadi jangan dipasang pada pembungkus yang merender Modal.
+export const buram = { backdropFilter: "var(--buram)", WebkitBackdropFilter: "var(--buram)" };
 
 // ===== Mode gelap =====
 // Bawaannya mengikuti sistem; pilihan pemakai disimpan dan menang atas sistem.
@@ -69,6 +82,30 @@ export function pasangTema(mode) {
   try {
     if (mode === "sistem") localStorage.removeItem(KUNCI_TEMA);
     else localStorage.setItem(KUNCI_TEMA, mode);
+  } catch {
+    /* mode privat — pilihannya cukup berlaku untuk sesi ini */
+  }
+}
+
+// ===== Gaya tampilan: standar | kaca =====
+// Dipasang sedini mungkin oleh skrip di index.html; kuncinya harus sama.
+const KUNCI_GAYA = "populi.gaya";
+
+export function gayaTersimpan() {
+  try {
+    return localStorage.getItem(KUNCI_GAYA) === "kaca" ? "kaca" : "standar";
+  } catch {
+    return "standar";
+  }
+}
+
+export function pasangGaya(gaya) {
+  const el = document.documentElement;
+  if (gaya === "kaca") el.setAttribute("data-gaya", "kaca");
+  else el.removeAttribute("data-gaya");
+  try {
+    if (gaya === "kaca") localStorage.setItem(KUNCI_GAYA, "kaca");
+    else localStorage.removeItem(KUNCI_GAYA);
   } catch {
     /* mode privat — pilihannya cukup berlaku untuk sesi ini */
   }
@@ -196,6 +233,13 @@ export function Icon({ name, size = 18 }) {
       <svg {...c}>
         <rect x="3" y="4" width="18" height="12" rx="2" />
         <path d="M9 20h6M12 16v4" />
+      </svg>
+    ),
+    // Dua lembar bertumpuk: gaya kaca.
+    layers: (
+      <svg {...c}>
+        <rect x="3" y="3" width="12" height="12" rx="3" />
+        <path d="M18 9a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-6a3 3 0 0 1-3-3" />
       </svg>
     ),
     sun: (
@@ -828,6 +872,9 @@ export function Modal({ title, children, onClose, width = 600, dirty, dismissibl
         justifyContent: "center",
         overflowY: "auto",
         zIndex: 60,
+        // Blur dipasang di latar, bukan di kotaknya (lihat `buram`). Di ponsel modal memenuhi layar,
+        // jadi tidak ada yang terlihat di baliknya.
+        ...(isMobile ? {} : buram),
         ...overlay,
       }}
     >
@@ -837,7 +884,15 @@ export function Modal({ title, children, onClose, width = 600, dirty, dismissibl
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        style={{ ...card, overflow: "auto", outline: "none", ...box }}
+        style={{
+          ...card,
+          background: isMobile ? theme.surface : theme.melayangTebal,
+          border: `1px solid ${theme.garisMelayang}`,
+          boxShadow: theme.bayangMelayang,
+          overflow: "auto",
+          outline: "none",
+          ...box,
+        }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
           <h3 id={titleId} style={{ margin: 0, fontSize: 17, color: theme.text }}>
@@ -894,7 +949,7 @@ export function StatCard({ label, value, note, tone = "blue", icon }) {
   };
   const [bg, fg] = map[tone] || map.blue;
   return (
-    <div style={{ ...card, padding: 14 }}>
+    <div style={{ ...card, background: theme.kartuRingkas, border: `1px solid ${theme.garisMelayang}`, padding: 14 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <div style={{ color: theme.textMuted, fontSize: 12.5, fontWeight: 500, minWidth: 0 }}>{label}</div>
         {icon ? (

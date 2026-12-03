@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { api, apiBase } from "../../lib/api";
 import {
+  buram,
   Button,
   Input,
   Textarea,
@@ -394,7 +395,8 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
           position: "sticky",
           top: isMobile ? 48 : 0,
           zIndex: 30,
-          background: theme.bg,
+          background: theme.bilah,
+          ...buram,
           borderBottom: `1px solid ${theme.border}`,
           padding: isMobile ? "10px 0" : "14px 0",
           marginBottom: 18,

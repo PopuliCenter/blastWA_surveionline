@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { theme, card, Button, Icon, Input, useIsMobile } from "./ui";
+import { buram, theme, card, Button, Icon, Input, useIsMobile } from "./ui";
 import { registerConfirm } from "./confirmBus";
 
 // ===== Dialog konfirmasi in-app (pengganti window.confirm) =====
@@ -73,6 +73,7 @@ export function ConfirmHost() {
         alignItems: "center",
         justifyContent: "center",
         padding: 16,
+        ...buram,
         zIndex: 80, // di atas Modal (z 60) — konfirmasi dari dalam modal tetap tampil di atas
       }}
     >
@@ -81,7 +82,15 @@ export function ConfirmHost() {
         role="alertdialog"
         aria-modal="true"
         aria-label={o.title || "Konfirmasi"}
-        style={{ ...card, width: "100%", maxWidth: 420, padding: 22, boxShadow: theme.shadowFloat }}
+        style={{
+          ...card,
+          background: theme.melayangTebal,
+          border: `1px solid ${theme.garisMelayang}`,
+          width: "100%",
+          maxWidth: 420,
+          padding: 22,
+          boxShadow: theme.shadowFloat,
+        }}
       >
         <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
           <span
