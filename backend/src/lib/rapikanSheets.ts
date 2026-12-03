@@ -19,7 +19,7 @@
 //     label "Aman" dengan label bawaan menghapus data yang benar.
 
 import { asesmenDurasi, bersihkanKodeWilayah, bulatkanMenit, formatLamaPengisian } from "./asesmenDurasi.js";
-import { JUDUL_LOKASI, durasiDariSheet, kunciBaris } from "./sheetRows.js";
+import { JUDUL_KONSISTENSI, JUDUL_LOKASI, awalBuntutDiTab, durasiDariSheet, kunciBaris } from "./sheetRows.js";
 
 export const JUDUL_DURASI = "Durasi (menit)";
 export const JUDUL_ASESMEN = "Asesmen Durasi";
@@ -160,7 +160,7 @@ export function rencanaRapikanTab(input: {
 // Nilai yang berbeda DITIMPA, tidak hanya diisi bila kosong: statusnya memang berubah —
 // "Tidak dibagikan" menjadi "Sesuai" begitu lokasinya diterima. Rumus tetap tidak disentuh.
 // `header` = judul tab SETELAH judul kolom durasi yang baru (bila ada) ditambahkan.
-export type RencanaLokasi =
+export type RencanaPasangan =
   | { lewati: string }
   | {
       lewati?: undefined;
@@ -169,28 +169,52 @@ export type RencanaLokasi =
       hitung: { diperbarui: number; takDitemukan: number };
     };
 
-export function rencanaLokasiTab(input: {
+type InputPasangan = {
   header: readonly string[];
   baris: readonly (readonly unknown[])[];
   nilai: ReadonlyMap<string, readonly [string, string] | null>;
-}): RencanaLokasi {
+};
+
+export const rencanaLokasiTab = (input: InputPasangan): RencanaPasangan =>
+  rencanaPasanganTab(input, JUDUL_LOKASI, (j) => input.header.lastIndexOf(j), "respons yang dimintai lokasi");
+
+// "Asesmen Konsistensi" dan "Catatan Konsistensi" untuk baris yang sudah ada — pola yang sama. Label
+// yang berbeda ditimpa: aturannya bisa diubah setelah barisnya masuk. Kolomnya dicari seperti worker
+// mencarinya (petaKolomSheet): yang pertama sejak awal buntut.
+export const rencanaKonsistensiTab = (input: InputPasangan): RencanaPasangan => {
+  const judul = input.header.map((j) => teks(j).trim());
+  const awal = awalBuntutDiTab(judul, 0);
+  return rencanaPasanganTab(
+    input,
+    JUDUL_KONSISTENSI,
+    (j) => judul.findIndex((x, i) => i >= awal && x === j),
+    "respons survei yang punya aturan konsistensi",
+  );
+};
+
+function rencanaPasanganTab(
+  input: InputPasangan,
+  judul: readonly [string, string],
+  cari: (judul: string) => number,
+  pemilik: string,
+): RencanaPasangan {
   const { header, baris, nilai } = input;
   const iNomor = header.indexOf("Nomor");
   const iMulai = header.indexOf("Mulai");
   if (iNomor < 0 || iMulai < 0) return { lewati: "tidak ada kolom Nomor/Mulai (bukan tab respons survei)" };
 
-  let iProvinsi = header.lastIndexOf(JUDUL_LOKASI[0]);
-  let iStatus = header.lastIndexOf(JUDUL_LOKASI[1]);
+  let iSatu = cari(judul[0]);
+  let iDua = cari(judul[1]);
   let judulBaru: { kolom: number; nilai: string[] } | null = null;
-  if (iProvinsi < 0 && iStatus < 0) {
-    iProvinsi = header.length;
-    iStatus = header.length + 1;
-    judulBaru = { kolom: iProvinsi, nilai: [...JUDUL_LOKASI] };
+  if (iSatu < 0 && iDua < 0) {
+    iSatu = header.length;
+    iDua = header.length + 1;
+    judulBaru = { kolom: iSatu, nilai: [...judul] };
     // Sama dengan kolom durasi: kolom yang akan diberi judul harus benar-benar kosong.
-    const terisi = baris.some((b) => teks(b[iProvinsi]).trim() !== "" || teks(b[iStatus]).trim() !== "");
-    if (terisi) return { lewati: `kolom di kanan judul (${JUDUL_LOKASI.join(", ")}) sudah berisi data tanpa judul` };
-  } else if (iProvinsi < 0 || iStatus < 0) {
-    return { lewati: `hanya ada salah satu kolom "${JUDUL_LOKASI[0]}"/"${JUDUL_LOKASI[1]}"` };
+    const terisi = baris.some((b) => teks(b[iSatu]).trim() !== "" || teks(b[iDua]).trim() !== "");
+    if (terisi) return { lewati: `kolom di kanan judul (${judul.join(", ")}) sudah berisi data tanpa judul` };
+  } else if (iSatu < 0 || iDua < 0) {
+    return { lewati: `hanya ada salah satu kolom "${judul[0]}"/"${judul[1]}"` };
   }
 
   const sel: SelBaru[] = [];
@@ -205,15 +229,15 @@ export function rencanaLokasiTab(input: {
     cocok++;
     if (v === null) return;
     let berubah = false;
-    [iProvinsi, iStatus].forEach((k, n) => {
+    [iSatu, iDua].forEach((k, n) => {
       if (rumus(b[k]) || teks(b[k]) === v[n]) return;
       sel.push({ baris: i, kolom: k, nilai: v[n]! });
       berubah = true;
     });
     if (berubah) hitung.diperbarui++;
   });
-  // Kolom lokasi hanya DITAMBAHKAN ke tab yang memang berisi respons yang dimintai lokasi —
-  // tab survei lama dari sebelum fitur lokasi tidak perlu dua kolom kosong di ujungnya.
-  if (judulBaru && !cocok) return { lewati: "tidak ada baris milik respons yang dimintai lokasi" };
+  // Kolomnya hanya DITAMBAHKAN ke tab yang memang berisi respons pemilik nilainya — tab survei
+  // lama dari sebelum fitur ini tidak perlu dua kolom kosong di ujungnya.
+  if (judulBaru && !cocok) return { lewati: `tidak ada baris milik ${pemilik}` };
   return { judulBaru, sel, hitung };
 }

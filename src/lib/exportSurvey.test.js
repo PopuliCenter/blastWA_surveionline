@@ -9,6 +9,7 @@ import {
   asesmenDurasi,
   ditolakKuota,
   adaKolomLokasi,
+  adaKolomKonsistensi,
   labelStatusLokasi,
 } from "./exportSurvey";
 
@@ -418,5 +419,37 @@ describe("kolom lokasi di ekspor", () => {
     expect(adaKolomLokasi({ mintaLokasi: false }, [{ statusLokasi: "sesuai" }])).toBe(true);
     expect(labelStatusLokasi("sesuai")).toBe("Sesuai");
     expect(labelStatusLokasi(undefined)).toBe("");
+  });
+});
+
+describe("kolom asesmen konsistensi", () => {
+  const A = ["Asesmen Konsistensi", "Catatan Konsistensi"];
+  const beraturan = { ...survey, questions: [{ text: "HP?", type: "phone" }], aturanKonsistensi: [{ id: "a" }] };
+  const isi = [
+    { ...responses[0], asesmenKonsistensi: "Tidak konsisten", catatanKonsistensi: "Umur; Skor" },
+    { ...responses[1], asesmenKonsistensi: "", catatanKonsistensi: "" },
+  ];
+
+  it("hanya untuk survei beraturan, sebelum pembobot dan pertanyaan", () => {
+    expect(buildResponseRows(survey, responses).header).not.toContain(A[0]);
+    const { header, rows, kolomNomor } = buildResponseRows(beraturan, isi);
+    const i = header.indexOf(A[0]);
+    expect(header.slice(i, i + 3)).toEqual([...A, "Kota"]);
+    expect(rows[0].slice(i, i + 2)).toEqual(["Tidak konsisten", "Umur; Skor"]);
+    expect(kolomNomor).toEqual([header.length - 1]);
+    // Yang ditandai tidak pernah dibuang di sini — menyaring adalah pilihan di Laporan.
+    expect(rows).toHaveLength(2);
+    expect(buildResponseRows(beraturan, isi, { upper: true }).rows[0][i]).toBe("TIDAK KONSISTEN");
+  });
+
+  it("daftar survei yang belum dimuat ulang: labelnya sendiri sudah cukup", () => {
+    expect(adaKolomKonsistensi(survey, isi)).toBe(true);
+    expect(adaKolomKonsistensi(survey, responses)).toBe(false);
+  });
+
+  it("nama berkas hasil saringan diberi akhiran", () => {
+    expect(exportFilename({ title: "A" }, "csv", new Date(2026, 11, 3, 9, 5), "-tanpa-tidak-konsisten")).toBe(
+      "survei-a-2026-12-03_0905-tanpa-tidak-konsisten.csv",
+    );
   });
 });

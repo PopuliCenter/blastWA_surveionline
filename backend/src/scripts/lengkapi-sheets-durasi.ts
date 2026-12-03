@@ -5,7 +5,10 @@
  *   • kolom pertanyaan Wilayah — kode resminya dibuang: "Jawa Barat (32)" → "Jawa Barat";
  *   • kolom "Provinsi Lokasi" dan "Status Lokasi" (survei yang meminta lokasi) — diambil dari
  *     basis data dan dicocokkan ke baris lewat Nomor + Mulai; judulnya ditambahkan di kanan
- *     bila belum ada. Status yang berubah ("Tidak dibagikan" → "Sesuai") ikut diperbarui.
+ *     bila belum ada. Status yang berubah ("Tidak dibagikan" → "Sesuai") ikut diperbarui;
+ *   • kolom "Asesmen Konsistensi" dan "Catatan Konsistensi" (survei yang punya aturan konsistensi)
+ *     — dinilai ulang dari basis data, juga dicocokkan lewat Nomor + Mulai. Jalankan setiap kali
+ *     aturannya diubah. Survei yang aturannya DIHAPUS tidak disentuh: hapus kolomnya manual.
  *
  * Kenapa perlu: kolom-kolom itu ditulis oleh alur sinkron, dan alur sinkron hanya berjalan
  * saat ada respons BARU yang selesai. Survei yang sudah ditutup tidak akan pernah memicunya.
@@ -31,7 +34,8 @@ import { prisma } from "../db.js";
 import { decryptJson } from "../lib/crypto.js";
 import { parseServiceAccount } from "../lib/googleAuth.js";
 import { fmtJakarta, kunciBaris, sheetTabName } from "../lib/sheetRows.js";
-import { rencanaLokasiTab, rencanaRapikanTab, type PemilikTab } from "../lib/rapikanSheets.js";
+import { rencanaKonsistensiTab, rencanaLokasiTab, rencanaRapikanTab, type PemilikTab } from "../lib/rapikanSheets.js";
+import { penilaiKonsistensi } from "../lib/asesmenKonsistensi.js";
 import { PILIH_LOKASI, lokasiDiSheet, nilaiLokasiSheet } from "../services/lokasiSheet.js";
 import {
   readSpreadsheetMeta,
@@ -75,6 +79,50 @@ async function nilaiLokasiSemua(): Promise<Map<string, [string, string] | null>>
   return nilai;
 }
 
+// Label konsistensi untuk respons semua survei yang punya aturan. Kunci kembar dicari di antara
+// SEMUA respons selesai, bukan hanya milik survei beraturan: orang yang sama bisa mengisi dua survei
+// di menit yang sama, dan labelnya tidak boleh mendarat di baris survei yang lain.
+async function nilaiKonsistensiSemua(): Promise<Map<string, [string, string] | null>> {
+  const nilai = new Map<string, [string, string] | null>();
+  const surveys = await prisma.survey.findMany({
+    select: {
+      id: true,
+      aturanKonsistensi: true,
+      questions: { orderBy: { order: "asc" }, select: { id: true, type: true, options: true } },
+    },
+  });
+  const beraturan = surveys.flatMap((s) => {
+    const penilai = penilaiKonsistensi(s.aturanKonsistensi, s.questions);
+    return penilai ? [{ id: s.id, penilai }] : [];
+  });
+  if (!beraturan.length) return nilai;
+
+  const jumlah = new Map<string, number>();
+  const semua = await prisma.surveyResponse.findMany({
+    where: { completedAt: { not: null }, ditolakKuotaPada: null },
+    select: { startedAt: true, contact: { select: { phone: true } } },
+  });
+  const kunci = (x: { startedAt: Date; contact: { phone: string } }) =>
+    kunciBaris(x.contact.phone, fmtJakarta(x.startedAt));
+  for (const x of semua) jumlah.set(kunci(x), (jumlah.get(kunci(x)) ?? 0) + 1);
+
+  for (const s of beraturan) {
+    const responses = await prisma.surveyResponse.findMany({
+      where: { surveyId: s.id, completedAt: { not: null }, ditolakKuotaPada: null },
+      select: {
+        startedAt: true,
+        completedAt: true,
+        consentDitolak: true,
+        ditolakKuotaPada: true,
+        contact: { select: { phone: true } },
+        answers: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { questionId: true, value: true } },
+      },
+    });
+    for (const x of responses) nilai.set(kunci(x), jumlah.get(kunci(x)) === 1 ? s.penilai(x) : null);
+  }
+  return nilai;
+}
+
 async function main(): Promise<void> {
   const apply = process.argv.includes("--apply");
 
@@ -108,6 +156,7 @@ async function main(): Promise<void> {
     );
   }
   const nilaiLokasi = await nilaiLokasiSemua();
+  const nilaiKonsistensi = await nilaiKonsistensiSemua();
 
   let totalSel = 0;
   for (const tab of tabs) {
@@ -115,16 +164,18 @@ async function main(): Promise<void> {
     const p = pemilikPerTab.get(tab.toLowerCase());
     const pemilik = p && p !== "ambigu" ? p : null;
 
-    // Seluruh data tab dibaca SEKALI, apa adanya (rumus tetap rumus). Sampai lima kolom di
-    // kanan header: tempat kolom durasi (tiga) dan lokasi (dua) yang mungkin ditambahkan.
-    const baris = header.length ? await readRangeMentah(sa, id, tab, `A2:${kolomA1(header.length + 4)}`) : [];
+    // Seluruh data tab dibaca SEKALI, apa adanya (rumus tetap rumus). Sampai tujuh kolom di kanan
+    // header: tempat kolom durasi (tiga), lokasi (dua), dan konsistensi (dua) yang mungkin ditambahkan.
+    const baris = header.length ? await readRangeMentah(sa, id, tab, `A2:${kolomA1(header.length + 6)}`) : [];
     const r = rencanaRapikanTab({ header, baris, pemilik });
     const judulDurasi = r.lewati === undefined ? r.judulBaru : null;
-    const rl = nilaiLokasi.size
-      ? rencanaLokasiTab({
-          header: judulDurasi ? [...header, ...judulDurasi.nilai] : header,
+    const headerDurasi = judulDurasi ? [...header, ...judulDurasi.nilai] : header;
+    const rl = nilaiLokasi.size ? rencanaLokasiTab({ header: headerDurasi, baris, nilai: nilaiLokasi }) : null;
+    const rk = nilaiKonsistensi.size
+      ? rencanaKonsistensiTab({
+          header: rl?.lewati === undefined && rl?.judulBaru ? [...headerDurasi, ...rl.judulBaru.nilai] : headerDurasi,
           baris,
-          nilai: nilaiLokasi,
+          nilai: nilaiKonsistensi,
         })
       : null;
 
@@ -143,32 +194,36 @@ async function main(): Promise<void> {
           `${r.hitung.wilayah} sel Wilayah dibuang kodenya${r.judulBaru ? ", judul kolom ditambahkan" : ""}${catatan}`,
       );
     }
-    const lokasi = rl && rl.lewati === undefined ? rl : null;
-    if (rl && rl.lewati !== undefined) console.log(`    lokasi: dilewati — ${rl.lewati}.`);
-    else if (lokasi)
+    const pasangan = (
+      [
+        ["lokasi", rl],
+        ["konsistensi", rk],
+      ] as const
+    ).flatMap(([nama, x]) => {
+      if (!x) return [];
+      if (x.lewati !== undefined) {
+        console.log(`    ${nama}: dilewati — ${x.lewati}.`);
+        return [];
+      }
       console.log(
-        `    lokasi: ${lokasi.hitung.diperbarui} baris diperbarui` +
-          (lokasi.hitung.takDitemukan
-            ? `, ${lokasi.hitung.takDitemukan} baris tak cocok dengan respons mana pun`
-            : "") +
-          (lokasi.judulBaru ? ", judul kolom ditambahkan" : ""),
+        `    ${nama}: ${x.hitung.diperbarui} baris diperbarui` +
+          (x.hitung.takDitemukan ? `, ${x.hitung.takDitemukan} baris tak cocok dengan respons mana pun` : "") +
+          (x.judulBaru ? ", judul kolom ditambahkan" : ""),
       );
+      return [x];
+    });
+    const judulBaru = [judulDurasi, ...pasangan.map((x) => x.judulBaru)].filter((j) => j !== null);
 
-    const sel = [...(r.lewati === undefined ? r.sel : []), ...(lokasi?.sel ?? [])];
+    const sel = [...(r.lewati === undefined ? r.sel : []), ...pasangan.flatMap((x) => x.sel)];
     totalSel += sel.length;
 
     if (!apply) continue;
     // Grid tab punya jumlah kolom tetap; judul dan sel di kanannya ditolak Google bila grid
     // belum dilebarkan ("exceeds grid limits").
-    const kolomTerjauh = Math.max(
-      judulDurasi ? judulDurasi.kolom + judulDurasi.nilai.length : 0,
-      lokasi?.judulBaru ? lokasi.judulBaru.kolom + lokasi.judulBaru.nilai.length : 0,
-      ...sel.map((c) => c.kolom + 1),
-    );
+    let kolomTerjauh = Math.max(0, ...judulBaru.map((j) => j.kolom + j.nilai.length));
+    for (const c of sel) if (c.kolom >= kolomTerjauh) kolomTerjauh = c.kolom + 1;
     if (kolomTerjauh) await lebarkanKolom(sa, id, tab, kolomTerjauh);
-    if (judulDurasi) await writeRange(sa, id, tab, `${kolomA1(judulDurasi.kolom)}1`, [judulDurasi.nilai]);
-    if (lokasi?.judulBaru)
-      await writeRange(sa, id, tab, `${kolomA1(lokasi.judulBaru.kolom)}1`, [lokasi.judulBaru.nilai]);
+    for (const j of judulBaru) await writeRange(sa, id, tab, `${kolomA1(j.kolom)}1`, [j.nilai]);
     if (sel.length)
       await writeCells(
         sa,

@@ -18,10 +18,22 @@ export type Temuan = {
 
 // Nilai yang berarti responden menolak/melewati, bukan menjawab. Dicocokkan apa adanya
 // dengan pilihan yang dipakai instrumen.
-const MENOLAK = new Set(["menolak menjawab", "tidak tahu", "tidak jawab", "[dilewati]", "rahasia"]);
+const MENOLAK = new Set([
+  "menolak menjawab",
+  "menolak jawab",
+  "tidak tahu",
+  "tidak jawab",
+  "tidak menjawab",
+  "[dilewati]",
+  "rahasia",
+]);
 
+// Pilihan gabungan ("Tidak tahu/menolak menjawab") = penolakan bila SEMUA bagiannya penolakan.
 export function menolakMenjawab(v: string): boolean {
-  return MENOLAK.has((v || "").trim().toLowerCase());
+  return (v || "")
+    .toLowerCase()
+    .split("/")
+    .every((b) => MENOLAK.has(b.trim().replace(/\s+/g, " ")));
 }
 
 // ===== Straightlining =====

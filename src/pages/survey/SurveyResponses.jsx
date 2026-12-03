@@ -1,6 +1,13 @@
 import { useCallback, useMemo, useState } from "react";
 import { api } from "../../lib/api";
-import { exportResponses, ditolakKuota, ditolakKarenaDitutup, labelStatusLokasi } from "../../lib/exportSurvey";
+import {
+  exportResponses,
+  ditolakKuota,
+  ditolakKarenaDitutup,
+  labelStatusLokasi,
+  perluDicek,
+  tidakKonsisten,
+} from "../../lib/exportSurvey";
 import { confirmDialog } from "../../lib/confirm";
 import { labelNomor, namaAtauNomor } from "../../lib/labelNomor";
 import {
@@ -34,9 +41,26 @@ const STATUS_TABS = [
   // ia sebut — kandidat untuk diperiksa ulang, bukan otomatis dibuang (orang bisa saja
   // sedang bepergian saat membagikan lokasi).
   { id: "lokasi-beda", label: "Beda provinsi" },
+  // Asesmen konsistensi jawaban (aturan di editor survei). Juga hanya bila ada isinya, dan juga
+  // sekadar kandidat untuk diperiksa.
+  { id: "perlu-dicek", label: "Perlu dicek" },
+  { id: "tidak-konsisten", label: "Tidak konsisten" },
 ];
 
 const lokasiBeda = (r) => !ditolakKuota(r) && r.statusLokasi === "tidak-sesuai";
+// Tab yang muncul hanya bila ada isinya → saringannya. Respons yang ditolak tidak berlabel konsistensi.
+const TAB_BERSYARAT = {
+  kuota: ditolakKuota,
+  "lokasi-beda": lokasiBeda,
+  "perlu-dicek": perluDicek,
+  "tidak-konsisten": tidakKonsisten,
+};
+const LencanaKonsistensi = ({ r }) =>
+  tidakKonsisten(r) ? (
+    <Badge tone="red">tidak konsisten</Badge>
+  ) : perluDicek(r) ? (
+    <Badge tone="yellow">perlu dicek</Badge>
+  ) : null;
 // Asal responden, mis. "Iklan • Form" atau "Instagram • Kata pemicu • Chatbot". Saluran hanya
 // disebut bila bukan WhatsApp: menuliskan saluran bawaan di setiap baris hanya memenuhi layar.
 // Penanda (label kata pemicu) ikut di belakang jalurnya: "Kata pemicu (QR post Instagram)".
@@ -100,20 +124,20 @@ export function SurveyResponses({ survey, onClose }) {
   const ditutupCount = useMemo(() => responses.filter(ditolakKarenaDitutup).length, [responses]);
   const kuotaCount = tolakCount - ditutupCount;
   const doneCount = useMemo(() => responses.filter((r) => r.completedAt && !ditolakKuota(r)).length, [responses]);
-  // Tab "Ditolak" hilang begitu isinya habis dihapus — jangan tinggalkan pemakai di
+  // Tab bersyarat hilang begitu isinya habis dihapus — jangan tinggalkan pemakai di
   // tab yang tak lagi terlihat dengan daftar kosong.
-  const bedaCount = useMemo(() => responses.filter(lokasiBeda).length, [responses]);
-  const status =
-    (statusDipilih === "kuota" && !tolakCount) || (statusDipilih === "lokasi-beda" && !bedaCount)
-      ? "all"
-      : statusDipilih;
+  const adaIsi = useMemo(
+    () => Object.fromEntries(Object.entries(TAB_BERSYARAT).map(([id, cocok]) => [id, responses.some(cocok)])),
+    [responses],
+  );
+  const status = adaIsi[statusDipilih] === false ? "all" : statusDipilih;
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return responses.filter((r) => {
       if (status === "kuota") return ditolakKuota(r) && matches(r, needle);
       if (ditolakKuota(r)) return false;
-      if (status === "lokasi-beda" && !lokasiBeda(r)) return false;
+      if (TAB_BERSYARAT[status] && !TAB_BERSYARAT[status](r)) return false;
       if (status === "done" && !r.completedAt) return false;
       if (status === "ongoing" && r.completedAt) return false;
       return matches(r, needle);
@@ -122,7 +146,7 @@ export function SurveyResponses({ survey, onClose }) {
   // Yang ditolak kuota memang tidak pernah masuk berkas. Di tab mereka sendiri tombol
   // ekspornya menunjukkan 0, bukan jumlah baris yang tampil, supaya tidak menjanjikan isi.
   const untukEkspor = status === "kuota" ? [] : filtered;
-  const tabs = STATUS_TABS.filter((t) => (t.id === "kuota" ? tolakCount : t.id === "lokasi-beda" ? bedaCount : true));
+  const tabs = STATUS_TABS.filter((t) => adaIsi[t.id] !== false);
 
   const total = filtered.length;
   const pageCount = Math.max(1, Math.ceil(total / perPage));
@@ -505,6 +529,7 @@ export function SurveyResponses({ survey, onClose }) {
                     {/* Di ponsel badge ini pindah ke baris kedua: di baris judul ia memeras nama
                         responden sampai tinggal satu huruf. */}
                     {lokasiBeda(r) && !isMobile ? <Badge tone="yellow">beda provinsi</Badge> : null}
+                    {isMobile ? null : <LencanaKonsistensi r={r} />}
                     {ditolakKarenaDitutup(r) ? (
                       <Badge tone="default">setelah ditutup</Badge>
                     ) : ditolakKuota(r) ? (
@@ -542,6 +567,7 @@ export function SurveyResponses({ survey, onClose }) {
                       {asalRingkas(r) ? ` • ${asalRingkas(r)}` : ""}
                     </span>
                     {lokasiBeda(r) ? <Badge tone="yellow">beda provinsi</Badge> : null}
+                    <LencanaKonsistensi r={r} />
                   </div>
                 ) : null}
                 {open ? (
@@ -570,6 +596,15 @@ export function SurveyResponses({ survey, onClose }) {
                         <div style={{ fontSize: 13.5, color: theme.text }}>
                           {r.lokasi?.provinsi ? `${r.lokasi.provinsi} — ` : ""}
                           {labelStatusLokasi(r.statusLokasi)}
+                        </div>
+                      </div>
+                    ) : null}
+                    {r.asesmenKonsistensi ? (
+                      <div style={{ borderLeft: `3px solid ${theme.primary}`, paddingLeft: 11, marginTop: 8 }}>
+                        <div style={{ fontSize: 12, color: theme.textMuted }}>Asesmen konsistensi</div>
+                        <div style={{ fontSize: 13.5, color: theme.text }}>
+                          {r.asesmenKonsistensi}
+                          {r.catatanKonsistensi ? ` — ${r.catatanKonsistensi}` : ""}
                         </div>
                       </div>
                     ) : null}

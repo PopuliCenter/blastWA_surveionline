@@ -1,10 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { exportResponses, ditolakKuota, adaKolomLokasi, labelStatusLokasi } from "../lib/exportSurvey";
+import {
+  exportResponses,
+  ditolakKuota,
+  adaKolomKonsistensi,
+  adaKolomLokasi,
+  labelStatusLokasi,
+  tidakKonsisten,
+} from "../lib/exportSurvey";
 import { ringkasLokasi, URUTAN_STATUS } from "../lib/petaSebaran";
 import { PetaSebaran } from "./survey/PetaSebaran";
 import { PetaWilayah } from "./survey/PetaWilayah";
-import { tally, distribusiWilayah, distribusiPilihanGanda, nilaiTampil } from "../lib/ringkasJawaban";
+import {
+  tally,
+  distribusiWilayah,
+  distribusiPilihanGanda,
+  nilaiTampil,
+  ringkasKonsistensi,
+} from "../lib/ringkasJawaban";
 import { TYPE_LABEL } from "./survey/constants";
 import {
   PageHeader,
@@ -156,7 +169,20 @@ export default function Reports() {
   // Yang ditolak kuota keluar dari SELURUH laporan. Distribusi, tabulasi silang, dan berkas
   // unduhan dihitung dari daftar yang sama, jadi cukup disaring di sini sekali — dan angka
   // di layar tidak pernah berselisih dengan isi berkasnya.
-  const responses = useMemo(() => (resp.data || []).filter((r) => !ditolakKuota(r)), [resp.data]);
+  const semua = useMemo(() => (resp.data || []).filter((r) => !ditolakKuota(r)), [resp.data]);
+  // Pilihan peneliti, bukan bawaan: respons "Tidak konsisten" keluar dari angka, tabulasi, dan berkas
+  // unduhan. Hanya untuk survei yang dipilih saat kotaknya dicentang.
+  const [kecualikanUntuk, setKecualikanUntuk] = useState("");
+  const kecualikan = Boolean(sid) && kecualikanUntuk === sid;
+  const konsistensi = useMemo(
+    () => (survey && adaKolomKonsistensi(survey, semua) ? ringkasKonsistensi(semua) : null),
+    [survey, semua],
+  );
+  const responses = useMemo(() => (kecualikan ? semua.filter((r) => !tidakKonsisten(r)) : semua), [semua, kecualikan]);
+  const dikecualikan = semua.length - responses.length;
+  const unduh = (format) =>
+    survey &&
+    exportResponses(survey, responses, format, { upper, akhiran: dikecualikan ? "-tanpa-tidak-konsisten" : "" });
 
   const perResponse = useMemo(
     () =>
@@ -185,6 +211,8 @@ export default function Reports() {
   );
   const total = responses.length;
   const completed = responses.filter((r) => r.completedAt).length;
+  // Tingkat penyelesaian menggambarkan surveinya, jadi tidak ikut menyusut saat ada yang dikecualikan.
+  const penyelesaian = semua.length ? Math.round((semua.filter((r) => r.completedAt).length / semua.length) * 100) : 0;
 
   // Kolom pembobot yang tersedia
   const attrKeys = useMemo(() => {
@@ -266,6 +294,26 @@ export default function Reports() {
                 />
               </div>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                {konsistensi ? (
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      fontSize: 12.5,
+                      color: theme.textMuted,
+                      cursor: "pointer",
+                    }}
+                    title="Keluarkan respons berlabel Tidak konsisten dari angka, tabulasi, dan unduhan"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={kecualikan}
+                      onChange={(e) => setKecualikanUntuk(e.target.checked ? sid : "")}
+                    />{" "}
+                    Kecualikan &ldquo;Tidak konsisten&rdquo;
+                  </label>
+                ) : null}
                 <label
                   style={{
                     display: "inline-flex",
@@ -279,31 +327,36 @@ export default function Reports() {
                 >
                   <input type="checkbox" checked={upper} onChange={(e) => setUpper(e.target.checked)} /> HURUF KAPITAL
                 </label>
-                <Button
-                  variant="secondary"
-                  icon="download"
-                  onClick={() => survey && exportResponses(survey, responses, "xlsx", { upper })}
-                  disabled={!total}
-                >
+                <Button variant="secondary" icon="download" onClick={() => unduh("xlsx")} disabled={!total}>
                   Export Excel
                 </Button>
-                <Button
-                  variant="secondary"
-                  icon="download"
-                  onClick={() => survey && exportResponses(survey, responses, "csv", { upper })}
-                  disabled={!total}
-                >
+                <Button variant="secondary" icon="download" onClick={() => unduh("csv")} disabled={!total}>
                   CSV
                 </Button>
               </div>
             </div>
           </Card>
 
+          {kecualikan && !resp.loading ? (
+            <Notice kind="info">
+              {dikecualikan} dari {semua.length} respons berlabel &ldquo;Tidak konsisten&rdquo; dikecualikan dari angka,
+              tabulasi, dan unduhan di halaman ini.
+            </Notice>
+          ) : null}
+
           {resp.loading ? (
             <Loading />
           ) : !total ? (
             <Card>
-              <Empty icon="report" title="Belum ada respons" note="Survei ini belum punya jawaban masuk." />
+              {semua.length ? (
+                <Empty
+                  icon="report"
+                  title="Tidak ada yang tersisa"
+                  note="Semua respons survei ini berlabel Tidak konsisten dan sedang dikecualikan."
+                />
+              ) : (
+                <Empty icon="report" title="Belum ada respons" note="Survei ini belum punya jawaban masuk." />
+              )}
             </Card>
           ) : (
             <>
@@ -320,7 +373,7 @@ export default function Reports() {
                 <StatCard
                   label="Selesai"
                   value={completed}
-                  note={`${total ? Math.round((completed / total) * 100) : 0}% tingkat penyelesaian`}
+                  note={`${penyelesaian}% tingkat penyelesaian`}
                   tone="green"
                   icon="check"
                 />
@@ -362,6 +415,16 @@ export default function Reports() {
               </Card>
 
               {lokasi?.diminta ? <KartuLokasi lokasi={lokasi} /> : null}
+
+              {konsistensi?.total ? (
+                <Card title="Asesmen Konsistensi Jawaban" style={{ marginBottom: 16 }}>
+                  <Distribusi data={konsistensi.data} total={konsistensi.total} />
+                  <div style={{ color: theme.textMuted, fontSize: 12.5, marginTop: 10, lineHeight: 1.5 }}>
+                    Dari {konsistensi.total} respons yang bisa dinilai, termasuk yang sedang dikecualikan. Aturannya ada
+                    di editor survei; respons yang ditandai bisa dilihat di halaman Respons.
+                  </div>
+                </Card>
+              ) : null}
 
               {/* Ringkasan jawaban per pertanyaan */}
               <Card title="Ringkasan Jawaban per Pertanyaan" style={{ marginBottom: 16 }}>

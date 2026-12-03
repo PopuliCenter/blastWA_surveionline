@@ -97,7 +97,15 @@ export const JUDUL_ASAL = ["Saluran", "Jalur Masuk", "Metode", "ID Iklan", "Pena
 // yang dikenali tim. Kosong untuk WhatsApp dan untuk kontak IG yang profilnya belum terbaca.
 export const JUDUL_USERNAME_IG = "Username IG";
 
-export function sheetHeader(questions: SheetQuestion[], opsi: { lokasi?: boolean } = {}): string[] {
+// Asesmen konsistensi jawaban (lib/asesmenKonsistensi.ts), paling akhir dan hanya untuk survei yang
+// punya aturan konsistensi. Dihitung sekali saat barisnya ditulis; baris lama disegarkan skrip
+// lengkapi:sheets.
+export const JUDUL_KONSISTENSI = ["Asesmen Konsistensi", "Catatan Konsistensi"] as const;
+
+export function sheetHeader(
+  questions: SheetQuestion[],
+  opsi: { lokasi?: boolean; konsistensi?: boolean } = {},
+): string[] {
   return [
     ...FIXED_HEADER,
     ...questions.map((q) => q.text),
@@ -105,6 +113,7 @@ export function sheetHeader(questions: SheetQuestion[], opsi: { lokasi?: boolean
     ...(opsi.lokasi ? JUDUL_LOKASI : []),
     ...JUDUL_ASAL,
     JUDUL_USERNAME_IG,
+    ...(opsi.konsistensi ? JUDUL_KONSISTENSI : []),
   ];
 }
 
@@ -137,6 +146,8 @@ export function sheetRow(input: {
   asal?: { saluran: string; jalurMasuk: string; metode: string; iklanId: string; penanda?: string };
   // Contact.igUsername, disimpan tanpa "@".
   igUsername?: string | null;
+  // [Asesmen, Catatan] dari penilaiKonsistensi — hanya bila header-nya memuat JUDUL_KONSISTENSI.
+  konsistensi?: readonly [string, string];
 }): (string | number)[] {
   const byQuestion = new Map(input.answers.map((a) => [a.questionId, a.value]));
   const menit = durasiMenit(input.startedAt, input.completedAt);
@@ -166,6 +177,7 @@ export function sheetRow(input: {
     input.asal?.iklanId ?? "",
     input.asal?.penanda ?? "",
     input.igUsername ? `@${input.igUsername}` : "",
+    ...(input.konsistensi ?? []),
   ];
 }
 
@@ -267,8 +279,10 @@ export function petaKolomSheet(diharapkan: readonly string[], aktual: readonly s
   //     menurut urutan kemunculan — setelah satu pertanyaan dihapus atau disisipkan, urutan itu
   //     memasangkan jawaban ke "Mengapa?" milik pertanyaan lain. Dipasangkan menurut
   //     TETANGGANYA: kolom tepat sesudah kolom pertanyaan sebelumnya di survei. Bila tidak ada,
-  //     kolom berjudul sama yang ditambahkan di kanan buntut (judulYangKurang) — supaya kolom
-  //     yang baru ditambahkan pasti terpakai dan judulnya tidak ditambah berulang kali.
+  //     kolom berjudul sama di kanan awal buntut (ditambahkan judulYangKurang) — supaya kolom yang
+  //     baru ditambahkan pasti terpakai dan judulnya tidak ditambah berulang kali. Bukan "di kanan
+  //     kolom buntut TERJAUH": kolom lokasi atau konsistensi bisa menyusul sesudah kolom pertanyaan
+  //     itu, dan dulu judulnya lalu dianggap belum ada dan ditambahkan sekali lagi.
   const tersisa = (t: string) => a.filter((x, i) => x === t && !dipakai.has(i)).length;
   const harapSisa = (t: string) => h.slice(0, awalBuntut).filter((x, k) => x === t && peta[k]! < 0).length;
   for (let k = 0; k < awalBuntut; k++) {
@@ -278,14 +292,12 @@ export function petaKolomSheet(diharapkan: readonly string[], aktual: readonly s
     peta[k] = idx;
     dipakai.add(idx);
   }
-  let ujungBuntut = awalBuntutTab;
-  for (let k = awalBuntut; k < h.length; k++) if (peta[k]! > ujungBuntut) ujungBuntut = peta[k]!;
   for (let k = 0; k < awalBuntut; k++) {
     const t = h[k];
     if (!t || peta[k]! >= 0) continue;
     const sebelum = k > 0 ? peta[k - 1]! : -1;
     let idx = sebelum >= 0 && a[sebelum + 1] === t && !dipakai.has(sebelum + 1) ? sebelum + 1 : -1;
-    if (idx < 0) idx = a.findIndex((x, i) => i > ujungBuntut && x === t && !dipakai.has(i));
+    if (idx < 0) idx = a.findIndex((x, i) => i > awalBuntutTab && x === t && !dipakai.has(i));
     if (idx >= 0) {
       peta[k] = idx;
       dipakai.add(idx);

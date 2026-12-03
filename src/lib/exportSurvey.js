@@ -1,5 +1,6 @@
 // xlsx (SheetJS) dimuat lewat dynamic import saat ekspor saja (code-splitting).
 import { labelUsername } from "./labelNomor";
+import { LABEL_KONSISTENSI } from "./aturanKonsistensi";
 
 // Atribut internal chat yang tidak ikut diekspor sebagai kolom pembobot
 export const INTERNAL_ATTRS = new Set(["chatResolved", "chatResolvedAt", "notes"]);
@@ -165,6 +166,14 @@ export const labelStatusLokasi = (s) => LABEL_STATUS_LOKASI[s] ?? "";
 export const adaKolomLokasi = (survey, responses) =>
   Boolean(survey?.mintaLokasi) || responses.some((r) => r.statusLokasi && r.statusLokasi !== "tidak-diminta");
 
+// Asesmen konsistensi: labelnya dikirim backend sudah jadi. Kolomnya hanya untuk survei yang punya
+// aturan — daftar survei di layar bisa lebih lama daripada respons yang baru dimuat, jadi dilihat
+// dari keduanya.
+export const tidakKonsisten = (r) => r.asesmenKonsistensi === LABEL_KONSISTENSI.buruk;
+export const perluDicek = (r) => r.asesmenKonsistensi === LABEL_KONSISTENSI.cek;
+export const adaKolomKonsistensi = (survey, responses) =>
+  Boolean(survey?.aturanKonsistensi?.length) || responses.some((r) => r.asesmenKonsistensi);
+
 // Bentuk tabel respons (MURNI — tanpa I/O, mudah diuji): header + baris.
 // Kolom = Nomor, Nama, Sumber Kontak, pembobot (urut kemunculan), lalu 1 kolom/pertanyaan.
 // Pengenal dan metadata di depan, variabel analisis di belakang, agar kolom pembobot dan
@@ -178,6 +187,7 @@ export function buildResponseRows(survey, semuaRespons, opts = {}) {
   const questions = (survey.questions || []).map((q) => q.text);
   const wilayah = new Set((survey.questions || []).filter((q) => q.type === "wilayah").map((q) => q.text));
   const lokasi = adaKolomLokasi(survey, responses);
+  const konsistensi = adaKolomKonsistensi(survey, responses);
   const attrKeys = [];
   responses.forEach((r) =>
     Object.keys(r.attributes || {}).forEach((k) => {
@@ -212,6 +222,7 @@ export function buildResponseRows(survey, semuaRespons, opts = {}) {
     // Koordinat sengaja tidak ikut: berkas ekspor berpindah tangan, dan untuk memeriksa
     // wilayah cukup provinsinya. Titiknya (dibulatkan ±1 km) hanya untuk peta di Laporan.
     ...(lokasi ? ["Provinsi Lokasi", "Status Lokasi"] : []),
+    ...(konsistensi ? ["Asesmen Konsistensi", "Catatan Konsistensi"] : []),
     ...attrKeys,
     ...questions,
   ];
@@ -240,6 +251,7 @@ export function buildResponseRows(survey, semuaRespons, opts = {}) {
       // 1 menit 54 detik — bukan 1 menit 53 detik dari detik aslinya.
       clean(formatLamaPengisian(menit === null ? null : bulatkanMenit(menit))),
       ...(lokasi ? [clean(r.lokasi?.provinsi ?? ""), clean(labelStatusLokasi(r.statusLokasi))] : []),
+      ...(konsistensi ? [clean(r.asesmenKonsistensi ?? ""), clean(r.catatanKonsistensi ?? "")] : []),
       ...attrKeys.map((k) => clean(attrs[k] ?? "")),
       ...questions.map((q) => clean(wilayah.has(q) ? bersihkanKodeWilayah(map[q] ?? "") : (map[q] ?? ""))),
     ];
@@ -253,7 +265,9 @@ export function buildResponseRows(survey, semuaRespons, opts = {}) {
 }
 
 // Nama file = judul survei + tanggal_jam (mudah dilacak, tak saling menimpa). MURNI (date bisa di-inject).
-export function exportFilename(survey, format, date = new Date()) {
+// `akhiran` membedakan berkas yang isinya disaring dari berkas lengkap: berkas berpindah tangan tanpa
+// keterangan layarnya.
+export function exportFilename(survey, format, date = new Date(), akhiran = "") {
   const slug = (survey.title || "survei")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -261,7 +275,7 @@ export function exportFilename(survey, format, date = new Date()) {
     .slice(0, 50);
   const p = (n) => String(n).padStart(2, "0");
   const stamp = `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}_${p(date.getHours())}${p(date.getMinutes())}`;
-  return `survei-${slug}-${stamp}.${format === "csv" ? "csv" : "xlsx"}`;
+  return `survei-${slug}-${stamp}${akhiran}.${format === "csv" ? "csv" : "xlsx"}`;
 }
 
 // CSV tidak punya tipe sel: Excel membaca ID iklan (17–18 digit) sebagai angka dan membulatkan
@@ -295,7 +309,7 @@ export async function exportResponses(survey, responses, format, opts = {}) {
   ws["!cols"] = header.map((h) => ({ wch: Math.max(12, Math.min(40, h.length + 2)) }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Respons");
-  const name = exportFilename(survey, format);
+  const name = exportFilename(survey, format, new Date(), opts.akhiran);
   if (format === "csv") XLSX.writeFile(wb, name, { bookType: "csv" });
   else XLSX.writeFile(wb, name);
 }

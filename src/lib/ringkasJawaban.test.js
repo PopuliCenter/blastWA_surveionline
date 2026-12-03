@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { tally, provinsiDariJawaban, distribusiWilayah, distribusiPilihanGanda, nilaiTampil } from "./ringkasJawaban";
+import {
+  tally,
+  provinsiDariJawaban,
+  distribusiWilayah,
+  distribusiPilihanGanda,
+  nilaiTampil,
+  ringkasKonsistensi,
+} from "./ringkasJawaban";
 
 describe("distribusiWilayah", () => {
   it("menghitung per provinsi tanpa kode resminya", () => {
@@ -67,5 +74,21 @@ describe("tally dan nilaiTampil", () => {
   it("nilaiTampil membuang kode hanya untuk pertanyaan Wilayah", () => {
     expect(nilaiTampil({ type: "wilayah" }, "Jawa Barat (32)")).toBe("Jawa Barat");
     expect(nilaiTampil({ type: "text" }, "Anak (2)")).toBe("Anak (2)");
+  });
+});
+
+describe("ringkasKonsistensi", () => {
+  it("urutan label tetap; yang tanpa label tidak masuk pembagi", () => {
+    const r = ["Tidak konsisten", "Konsisten", "", "Konsisten", undefined].map((asesmenKonsistensi) => ({
+      asesmenKonsistensi,
+    }));
+    expect(ringkasKonsistensi(r)).toEqual({
+      data: [
+        ["Konsisten", 2],
+        ["Perlu dicek", 0],
+        ["Tidak konsisten", 1],
+      ],
+      total: 3,
+    });
   });
 });

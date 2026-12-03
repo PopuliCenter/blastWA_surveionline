@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  rencanaKonsistensiTab,
   rencanaLokasiTab,
   rencanaRapikanTab,
   JUDUL_DURASI,
@@ -7,6 +8,7 @@ import {
   JUDUL_LAMA,
   type PemilikTab,
 } from "../src/lib/rapikanSheets.js";
+import { kunciBaris } from "../src/lib/sheetRows.js";
 
 // Tab seperti yang ditulis worker: identitas, pertanyaan, lalu tiga kolom durasi di akhir.
 const HEADER = [
@@ -249,5 +251,45 @@ describe("rencanaLokasiTab", () => {
   it("bukan tab respons, atau hanya satu kolom lokasi → dilewati", () => {
     expect(rencanaLokasiTab({ header: ["A", "B"], baris: [], nilai }).lewati).toBeDefined();
     expect(rencanaLokasiTab({ header: [...HEADER, "Status Lokasi"], baris: [], nilai }).lewati).toMatch(/salah satu/);
+  });
+});
+
+describe("rencanaKonsistensiTab", () => {
+  const [A, C] = ["Asesmen Konsistensi", "Catatan Konsistensi"];
+  const b = (...ekor: unknown[]) => [...baris({ durasi: 5, asesmen: "Aman" }), ...ekor];
+  const jalan = (header: string[], isi: unknown[][], nilai: [string, string] | null = ["Perlu dicek", "Umur"]) => {
+    const kunci = kunciBaris("6281", "2026-10-14 11:00");
+    return rencanaKonsistensiTab({ header, baris: isi, nilai: new Map([[kunci, nilai]]) });
+  };
+
+  it("judul menyusul di kanan (sesudah kolom lain yang baru), lalu selnya diisi", () => {
+    const r = jalan([...HEADER, "Provinsi Lokasi", "Status Lokasi"], [b()]);
+    expect(r).toMatchObject({
+      judulBaru: { kolom: 12, nilai: [A, C] },
+      sel: [
+        { baris: 0, kolom: 12, nilai: "Perlu dicek" },
+        { baris: 0, kolom: 13, nilai: "Umur" },
+      ],
+    });
+  });
+
+  it("hanya sel yang berbeda; rumus, kunci ganda, dan baris tim tidak disentuh; diulang = kosong", () => {
+    const h = [...HEADER, A, C];
+    expect(jalan(h, [b("Konsisten", "Umur")])).toMatchObject({
+      judulBaru: null,
+      sel: [{ baris: 0, kolom: 10, nilai: "Perlu dicek" }],
+    });
+    expect(jalan(h, [b("Perlu dicek", "Umur")])).toMatchObject({ sel: [] });
+    expect(jalan(h, [b("=A1", "Umur")])).toMatchObject({ sel: [] });
+    expect(jalan(h, [b("", "")], null)).toMatchObject({ sel: [] });
+    // Judul berspasi tetap dikenali, sama dengan worker.
+    expect(jalan([...HEADER, `${A} `, C], [b("", "")])).toMatchObject({ judulBaru: null });
+  });
+
+  it("tab tanpa respons beraturan, dan kolom berisi data tanpa judul, dilewati", () => {
+    expect(rencanaKonsistensiTab({ header: HEADER, baris: [b()], nilai: new Map() })).toMatchObject({
+      lewati: expect.stringContaining("aturan konsistensi"),
+    });
+    expect(jalan(HEADER, [b("catatan tim")])).toMatchObject({ lewati: expect.stringContaining("tanpa judul") });
   });
 });

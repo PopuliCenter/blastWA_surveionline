@@ -1,3 +1,4 @@
+import { petakanAturan } from "../lib/asesmenKonsistensi.js";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { judulSalinan } from "../lib/salinSurvei.js";
@@ -93,11 +94,19 @@ export async function gandakanSurvei(id: string) {
         include: { questions: { orderBy: { order: "asc" } } },
       });
 
+      // Yang menunjuk id pertanyaan baru bisa ditulis setelah pertanyaan salinannya punya id.
       const provinsiBaru = urutanProvinsi >= 0 ? baru.questions[urutanProvinsi]?.id : undefined;
-      if (!provinsiBaru) return baru;
+      const aturan = petakanAturan(
+        asli.aturanKonsistensi,
+        new Map(asli.questions.map((q, i) => [q.id, baru.questions[i]!.id])),
+      );
+      if (!provinsiBaru && !aturan.length) return baru;
       return tx.survey.update({
         where: { id: baru.id },
-        data: { questionProvinsiId: provinsiBaru },
+        data: {
+          ...(provinsiBaru ? { questionProvinsiId: provinsiBaru } : {}),
+          ...(aturan.length ? { aturanKonsistensi: aturan } : {}),
+        },
         include: { questions: { orderBy: { order: "asc" } } },
       });
     },

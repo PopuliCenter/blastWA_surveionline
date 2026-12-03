@@ -15,6 +15,7 @@ import {
   petaKolomSheet,
   cariBarisRespons,
   JUDUL_ASAL,
+  JUDUL_KONSISTENSI,
   JUDUL_LOKASI,
   JUDUL_USERNAME_IG,
   TRAILING_HEADER,
@@ -667,5 +668,48 @@ describe("susunBarisSheet — kolom pertanyaan ditaruh menurut JUDUL", () => {
       expect(peta[harap.indexOf("Asesmen Durasi")]).toBe(tab.indexOf("Asesmen Durasi"));
       expect(peta[harap.indexOf("Durasi (menit)")]).toBe(tab.length);
     });
+  });
+});
+
+describe("kolom asesmen konsistensi (Sheets)", () => {
+  const baris = (lokasi: boolean, konsistensi: boolean) =>
+    sheetRow({
+      phone: "6281",
+      name: "Budi",
+      consentSource: "import",
+      startedAt: new Date("2026-12-01T03:00:00Z"),
+      completedAt: new Date("2026-12-01T03:05:00Z"),
+      questions,
+      answers: [{ questionId: "q1", value: "Ya" }],
+      ...(lokasi ? { lokasi: ["Banten", "Sesuai"] as const } : {}),
+      ...(konsistensi ? { konsistensi: ["Perlu dicek", "Umur"] as const } : {}),
+    });
+
+  it("paling belakang, hanya untuk survei beraturan; judul dan baris selalu sama panjang", () => {
+    expect(sheetHeader(questions)).not.toContain(JUDUL_KONSISTENSI[0]);
+    expect(sheetHeader(questions, { konsistensi: true }).slice(-2)).toEqual([...JUDUL_KONSISTENSI]);
+    for (const lokasi of [false, true])
+      for (const konsistensi of [false, true])
+        expect(baris(lokasi, konsistensi)).toHaveLength(sheetHeader(questions, { lokasi, konsistensi }).length);
+  });
+
+  it("tab yang sudah berisi data mendapat kedua judulnya di ujung kanan; kolom tim tidak diisi", () => {
+    const lama = [...sheetHeader(questions, { lokasi: true }), "Catatan QC"];
+    const harap = sheetHeader(questions, { lokasi: true, konsistensi: true });
+    expect(judulYangKurang(lama, harap)).toEqual({ mulai: lama.length, nilai: [...JUDUL_KONSISTENSI] });
+    const isi = susunBarisSheet(harap, [...lama, ...JUDUL_KONSISTENSI], baris(true, true));
+    expect(isi.slice(-3)).toEqual(["", "Perlu dicek", "Umur"]);
+    // Aturannya dihapus dari survei: kedua selnya sekadar kosong, tidak ada yang bergeser.
+    const tanpa = susunBarisSheet(sheetHeader(questions), [...sheetHeader(questions), ...JUDUL_KONSISTENSI], baris(false, false)); // prettier-ignore
+    expect(tanpa).toEqual(baris(false, false));
+  });
+
+  it.each([
+    ["konsistensi", { konsistensi: true }, [...JUDUL_KONSISTENSI]],
+    ["lokasi", { lokasi: true }, [...JUDUL_LOKASI]],
+  ])("judul pertanyaan berulang yang pernah ditambahkan tidak ditambah lagi sesudah kolom %s", (_n, opsi, buntut) => {
+    const q = (...t: string[]) => t.map((text, i) => ({ id: `q${i}`, text }));
+    const tab = [...sheetHeader(q("Puas?", "Mengapa?", "Rekomendasi?")), "Mengapa?", ...buntut];
+    expect(judulYangKurang(tab, sheetHeader(q("Puas?", "Mengapa?", "Rekomendasi?", "Mengapa?"), opsi))).toBeNull();
   });
 });

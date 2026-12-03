@@ -112,6 +112,7 @@ model Survey {
   // Bentuk: { batas: [{ sampai: <menit>, label }], selebihnya: <label> }. Lihat
   // lib/asesmenDurasi.ts.
   aturanDurasi        Json?
+  aturanKonsistensi   Json? // daftar aturan asesmen konsistensi (lib/asesmenKonsistensi.ts); null = tanpa aturan
   // Minta lokasi responden SETELAH ia selesai (pesan dengan tombol "Kirim lokasi"), untuk
   // memastikan ia benar berada di provinsi yang disebutnya dan untuk peta sebaran.
   // Mati secara bawaan: lokasi adalah data pribadi yang butuh persetujuan tersendiri, dan

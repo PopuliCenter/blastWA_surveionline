@@ -30,7 +30,9 @@ import {
 } from "./constants";
 import { QuestionItem } from "./QuestionItem";
 import { AturanDurasiEditor } from "./AturanDurasiEditor";
+import { AturanKonsistensiEditor } from "./AturanKonsistensiEditor";
 import { galatAturanDurasi } from "../../lib/exportSurvey";
+import { galatAturanKonsistensi, lepasPertanyaan } from "../../lib/aturanKonsistensi";
 import { gandakanPertanyaan, hapusPertanyaan, geserPertanyaan, teksGanda } from "./daftarPertanyaan";
 import { FlowJsonModal } from "./FlowJsonModal";
 import { promptDialog } from "../../lib/confirm";
@@ -110,6 +112,9 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
     BATAS_PESAN_BERTOMBOL;
   // null = aturan bawaan (lihat AturanDurasiEditor).
   const [aturanDurasi, setAturanDurasi] = useState(survey?.aturanDurasi ?? null);
+  const [aturanKonsistensi, setAturanKonsistensi] = useState(survey?.aturanKonsistensi ?? []);
+  // Aturan konsistensi yang ikut terlepas karena pertanyaannya dihapus.
+  const [aturanDilepas, setAturanDilepas] = useState(0);
   const [flowJsonOpen, setFlowJsonOpen] = useState(false);
   // Salinan pertanyaan yang baru dibuat — dibuka langsung dalam mode sunting.
   const [salinanBaru, setSalinanBaru] = useState(null);
@@ -194,6 +199,7 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
       lokasiPesanTerpisah,
       balasanLokasi,
       aturanDurasi,
+      aturanKonsistensi,
       questions,
     }),
     [
@@ -221,6 +227,7 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
       lokasiPesanTerpisah,
       balasanLokasi,
       aturanDurasi,
+      aturanKonsistensi,
       questions,
     ],
   );
@@ -319,6 +326,7 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
   const semuaKembar = teksGanda(questions);
   const kembar = semuaKembar.filter((t) => !kembarAwal.has(t));
   const galatDurasi = aturanDurasi ? galatAturanDurasi(aturanDurasi) : null;
+  const galatKonsistensi = aturanKonsistensi.length ? galatAturanKonsistensi(aturanKonsistensi) : null;
   const kembarLama = semuaKembar.filter((t) => kembarAwal.has(t));
   // Hanya yang masih ada di daftar — formulir pertanyaan yang sudah dihapus tidak dihitung.
   const adaSuntingan = questions.some((q) => sedangDisunting.has(q.id));
@@ -353,7 +361,11 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
         lokasiPesanTerpisah,
         balasanLokasi: balasanLokasi.trim() || null,
         aturanDurasi,
+        aturanKonsistensi: aturanKonsistensi.length ? aturanKonsistensi : null,
         questions: questions.map((q) => ({
+          // Sebutan pertanyaan di layar ini: aturan konsistensi menunjuknya, termasuk pertanyaan yang
+          // idnya baru lahir saat disimpan.
+          kunci: q.id,
           id: typeof q.id === "string" && !q.id.startsWith("t") ? q.id : undefined,
           text: q.text,
           type: q.type || "text",
@@ -414,8 +426,15 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
           <Button
             icon="check"
             onClick={submit}
-            disabled={!title.trim() || saving || kembar.length > 0 || adaSuntingan || Boolean(galatDurasi)}
-            title={adaSuntingan ? "Selesaikan dulu pertanyaan yang sedang disunting" : undefined}
+            disabled={
+              !title.trim() ||
+              saving ||
+              kembar.length > 0 ||
+              adaSuntingan ||
+              Boolean(galatDurasi) ||
+              Boolean(galatKonsistensi)
+            }
+            title={adaSuntingan ? "Selesaikan dulu pertanyaan yang sedang disunting" : galatKonsistensi || undefined}
           >
             {saving ? "Menyimpan..." : "Simpan Survei"}
           </Button>
@@ -454,6 +473,13 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
           normal&rdquo;. Periksa lagi percabangannya bila perlu.
         </Notice>
       ) : null}
+
+      {aturanDilepas ? (
+        <Notice kind="info">
+          {aturanDilepas} aturan konsistensi ikut dilepas karena memakai pertanyaan yang dihapus.
+        </Notice>
+      ) : null}
+      {galatKonsistensi ? <Notice kind="warning">Asesmen konsistensi belum lengkap: {galatKonsistensi}</Notice> : null}
 
       <div
         style={{
@@ -509,7 +535,12 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
                     mulaiEdit={q.id === salinanBaru}
                     onSunting={(buka) => tandaiSunting(q.id, buka)}
                     onChange={(nq) => setQuestions(questions.map((x, j) => (j === i ? nq : x)))}
-                    onDelete={() => terapkan(hapusPertanyaan(questions, i))}
+                    onDelete={() => {
+                      terapkan(hapusPertanyaan(questions, i));
+                      const lepas = lepasPertanyaan(aturanKonsistensi, q.id);
+                      setAturanKonsistensi(lepas.aturan);
+                      setAturanDilepas((n) => n + lepas.dilepas);
+                    }}
                     onMove={(dir) => terapkan(geserPertanyaan(questions, i, dir))}
                     onDuplicate={() => gandakan(i)}
                   />
@@ -599,6 +630,8 @@ export function SurveyBuilder({ survey, error, info, onClose, onSave }) {
               Tambah Pertanyaan
             </Button>
           </div>
+
+          <AturanKonsistensiEditor nilai={aturanKonsistensi} onChange={setAturanKonsistensi} questions={questions} />
         </div>
 
         {/* ── Kolom samping: pengaturan ── */}

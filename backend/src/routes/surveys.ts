@@ -5,6 +5,14 @@ import { prisma } from "../db.js";
 import { gandakanSurvei } from "../services/salinSurvei.js";
 import { tabBertabrakan, teksPertanyaanGanda } from "../lib/salinSurvei.js";
 import { galatAturanDurasi, menitDari } from "../lib/asesmenDurasi.js";
+import {
+  galatAturanKonsistensi,
+  idPertanyaanAturan,
+  penilaiKonsistensi,
+  petakanAturan,
+  rapikanAturanKonsistensi,
+  type AturanKonsistensi,
+} from "../lib/asesmenKonsistensi.js";
 import { buildSurveyFlow } from "../lib/flowJson.js";
 import { PROVINSI } from "../lib/wilayah.js";
 import { SALURAN_PERTANYAAN, pertanyaanBerlaku } from "../lib/saluranPertanyaan.js";
@@ -26,6 +34,9 @@ import { batasTerpasang, provinsiDariTitik } from "../services/petaProvinsi.js";
 // pernah berbeda isi, dan selisihnya baru ketahuan dari pemakai yang gagal menyimpan.
 export const questionSchema = z.object({
   id: z.string().optional(), // id pertanyaan yang sudah ada (untuk edit non-destruktif)
+  // Sebutan pertanyaan ini di layar editor, termasuk yang belum pernah disimpan. Tidak disimpan —
+  // hanya supaya aturan konsistensi bisa menunjuk pertanyaan yang idnya baru lahir saat disimpan.
+  kunci: z.string().max(60).optional(),
   text: z.string().min(1),
   type: z
     // "wilayah" WAJIB ada di sini. Tipe itu sudah ditawarkan di pemilih tipe jawaban dan
@@ -127,26 +138,70 @@ export const surveySchema = z.object({
     }))
     .optional()
     .nullable(),
+  // Aturan asesmen konsistensi (lib/asesmenKonsistensi.ts). null atau [] = tanpa aturan.
+  aturanKonsistensi: z
+    .any()
+    .superRefine((a, ctx) => {
+      const e = a === undefined || a === null ? null : galatAturanKonsistensi(a);
+      if (e) ctx.addIssue({ code: z.ZodIssueCode.custom, message: e });
+    })
+    .transform((a): AturanKonsistensi[] | null | undefined =>
+      a === undefined || a === null ? a : rapikanAturanKonsistensi(a),
+    )
+    .optional(),
   questions: z.array(questionSchema).default([]),
 });
 
 // Kolom Json di Prisma tidak menerima null polos: "kembali ke bawaan" ditulis sebagai DbNull.
-function dataSurvei<T extends { aturanDurasi?: unknown; labelPemicu?: Record<string, string>; triggerKeywords?: string[] }>(
-  data: T,
-) {
-  const { aturanDurasi, labelPemicu, ...lain } = data;
+function dataSurvei<
+  T extends {
+    aturanDurasi?: unknown;
+    aturanKonsistensi?: AturanKonsistensi[] | null | undefined;
+    labelPemicu?: Record<string, string>;
+    triggerKeywords?: string[];
+  },
+>(data: T) {
+  const { aturanDurasi, aturanKonsistensi, labelPemicu, ...lain } = data;
   // Label hanya untuk kata pemicu yang masih ada di daftar: label kata yang sudah dihapus dibuang.
   const label =
     labelPemicu === undefined
       ? {}
       : { labelPemicu: rapikanLabelPemicu(labelPemicu, lain.triggerKeywords ?? Object.keys(labelPemicu)) };
-  if (aturanDurasi === undefined) return { ...lain, ...label };
   return {
     ...lain,
     ...label,
-    aturanDurasi: aturanDurasi === null ? Prisma.DbNull : (aturanDurasi as Prisma.InputJsonValue),
+    ...(aturanDurasi === undefined
+      ? {}
+      : { aturanDurasi: aturanDurasi === null ? Prisma.DbNull : (aturanDurasi as Prisma.InputJsonValue) }),
+    ...(aturanKonsistensi === undefined
+      ? {}
+      : { aturanKonsistensi: aturanKonsistensi?.length ? aturanKonsistensi : Prisma.DbNull }),
   };
 }
+
+// Aturan konsistensi yang menunjuk pertanyaan di luar survei ini. Diperiksa SEBELUM apa pun ditulis:
+// menyimpan survei bisa menghapus pertanyaan beserta jawabannya, dan galat sesudah itu terlambat.
+export function galatRujukanAturan(
+  aturan: AturanKonsistensi[] | null | undefined,
+  dikenal: ReadonlySet<string>,
+): string | null {
+  const salah = aturan?.find((a) => !idPertanyaanAturan(a).every((p) => dikenal.has(p)));
+  return salah ? `Aturan konsistensi "${salah.nama}" menunjuk pertanyaan yang tidak ada di survei ini.` : null;
+}
+
+// Id sementara pertanyaan di layar editor → id tersimpannya. Pertanyaan selalu ditulis dengan order =
+// urutannya di daftar, jadi keduanya dipasangkan menurut urutan.
+const petaKunci = (
+  questions: readonly { id?: string | undefined; kunci?: string | undefined }[],
+  tersimpan: readonly { id: string }[],
+): Map<string, string> =>
+  new Map(
+    questions.flatMap((q, i) => {
+      const baru = tersimpan[i]?.id;
+      const sebutan = [q.kunci, q.id].filter((k): k is string => Boolean(k));
+      return baru ? sebutan.map((k): [string, string] => [k, baru]) : [];
+    }),
+  );
 
 // Dua penjaga yang dulu tidak perlu, dan menjadi perlu sejak survei serta pertanyaan bisa
 // digandakan — menggandakan membuat judul dan teks kembar jauh lebih mudah terjadi.
@@ -227,22 +282,34 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
     const parsed = surveySchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
     const { questions, ...data } = parsed.data;
-    const galat = await galatSimpanSurvei(null, data.title, questions);
+    const galat =
+      (await galatSimpanSurvei(null, data.title, questions)) ??
+      galatRujukanAturan(data.aturanKonsistensi, new Set(questions.flatMap((q) => q.kunci ?? [])));
     if (galat) return reply.code(400).send({ error: galat });
-    const survey = await prisma.survey.create({
-      data: {
-        ...dataSurvei(data),
-        questions: {
-          create: questions.map((q, i) => ({
-            text: q.text,
-            type: q.type,
-            required: q.required,
-            order: i,
-            options: q.options ?? undefined,
-          })),
+    const { aturanKonsistensi, ...lain } = data;
+    const pertanyaan = { questions: { orderBy: { order: "asc" } } } as const;
+    const survey = await prisma.$transaction(async (tx) => {
+      const baru = await tx.survey.create({
+        data: {
+          ...dataSurvei(lain),
+          questions: {
+            create: questions.map((q, i) => ({
+              text: q.text,
+              type: q.type,
+              required: q.required,
+              order: i,
+              options: q.options ?? undefined,
+            })),
+          },
         },
-      },
-      include: { questions: true },
+        include: pertanyaan,
+      });
+      if (!aturanKonsistensi?.length) return baru;
+      return tx.survey.update({
+        where: { id: baru.id },
+        data: { aturanKonsistensi: petakanAturan(aturanKonsistensi, petaKunci(questions, baru.questions)) },
+        include: pertanyaan,
+      });
     });
     return reply.code(201).send(survey);
   });
@@ -252,7 +319,18 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
     const parsed = surveySchema.partial().safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
     const { questions, ...data } = parsed.data;
-    const galat = await galatSimpanSurvei(id, data.title, questions);
+    const galat =
+      (await galatSimpanSurvei(id, data.title, questions)) ??
+      (data.aturanKonsistensi?.length
+        ? galatRujukanAturan(
+            data.aturanKonsistensi,
+            new Set(
+              questions
+                ? questions.flatMap((q) => [q.kunci, q.id].filter((k): k is string => Boolean(k)))
+                : (await prisma.question.findMany({ where: { surveyId: id }, select: { id: true } })).map((q) => q.id),
+            ),
+          )
+        : null);
     if (galat) return reply.code(400).send({ error: galat });
 
     // Perbarui pertanyaan secara non-destruktif: pertanyaan lama di-update (id tetap →
@@ -270,6 +348,15 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
         const data = { text: q.text, type: q.type, required: q.required, order: i, options: q.options ?? null };
         if (q.id && existingIds.has(q.id)) await prisma.question.update({ where: { id: q.id }, data });
         else await prisma.question.create({ data: { surveyId: id, ...data } });
+      }
+      // Aturan konsistensi boleh menunjuk pertanyaan yang baru saja dibuat.
+      if (data.aturanKonsistensi?.length) {
+        const tersimpan = await prisma.question.findMany({
+          where: { surveyId: id },
+          orderBy: { order: "asc" },
+          select: { id: true },
+        });
+        data.aturanKonsistensi = petakanAturan(data.aturanKonsistensi, petaKunci(questions, tersimpan));
       }
     }
     const survey = await prisma.survey.update({
@@ -326,6 +413,15 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
   // Ambil data jawaban survei (per responden).
   app.get("/api/surveys/:id/responses", async (req) => {
     const id = (req.params as { id: string }).id;
+    // Dinilai saat dibaca: aturan yang baru disunting langsung berlaku untuk semua respons.
+    const survei = await prisma.survey.findUnique({
+      where: { id },
+      select: {
+        aturanKonsistensi: true,
+        questions: { orderBy: { order: "asc" }, select: { id: true, type: true, options: true } },
+      },
+    });
+    const nilai = penilaiKonsistensi(survei?.aturanKonsistensi, survei?.questions ?? []);
     const responses = await prisma.surveyResponse.findMany({
       where: { surveyId: id },
       orderBy: { startedAt: "desc" },
@@ -335,7 +431,10 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
         // (pesan masuk), padahal komposisi itulah yang dilaporkan di metodologi.
         // igUsername: kolom "Username IG" di ekspor & tampilan "@username" untuk kontak IG.
         contact: { select: { phone: true, name: true, igUsername: true, attributes: true, consentSource: true } },
-        answers: { include: { question: { select: { text: true, order: true } } } },
+        answers: {
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          include: { question: { select: { text: true, order: true } } },
+        },
         survey: { select: { mode: true } },
       },
     });
@@ -350,6 +449,7 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
       provinsiLokasi.set(r.id, await provinsiDariTitik({ lat: r.lokasiLat, lng: r.lokasiLng }));
     }
     return responses.map((r) => {
+      const [asesmenKonsistensi, catatanKonsistensi] = nilai ? nilai(r) : ["", ""];
       const kodeProvinsiLokasi = r.kodeProvinsiLokasi ?? provinsiLokasi.get(r.id) ?? null;
       return {
         id: r.id,
@@ -383,6 +483,8 @@ export async function surveyRoutes(app: FastifyInstance): Promise<void> {
               }
             : null,
         kodeProvinsi: r.kodeProvinsi,
+        asesmenKonsistensi,
+        catatanKonsistensi,
         answers: r.answers
           .slice()
           .sort((a, b) => (a.question.order ?? 0) - (b.question.order ?? 0))

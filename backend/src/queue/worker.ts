@@ -13,6 +13,7 @@ import { bolehMulaiSurvei, provinsiDariAtribut } from "../services/kuotaSurvei.j
 import { decryptJson } from "../lib/crypto.js";
 import { parseServiceAccount } from "../lib/googleAuth.js";
 import { sheetTabName, sheetHeader, sheetRow, susunBarisSheet } from "../lib/sheetRows.js";
+import { penilaiKonsistensi } from "../lib/asesmenKonsistensi.js";
 import { ensureTab, appendRow } from "../services/sheetPush.js";
 import { lokasiDiSheet, nilaiLokasiSheet, perbaruiLokasiDiSheet } from "../services/lokasiSheet.js";
 import { labelAsal } from "../lib/jalurRespons.js";
@@ -214,10 +215,12 @@ async function main() {
               mintaLokasi: true,
               mode: true,
               // type: pertanyaan Wilayah ditulis tanpa kode resminya ("Jawa Barat", bukan "Jawa Barat (32)").
-              questions: { orderBy: { order: "asc" }, select: { id: true, text: true, type: true } },
+              // options: percabangan & pilihan, untuk asesmen konsistensi.
+              questions: { orderBy: { order: "asc" }, select: { id: true, text: true, type: true, options: true } },
+              aturanKonsistensi: true,
             },
           },
-          answers: { select: { questionId: true, value: true } },
+          answers: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { questionId: true, value: true } },
         },
       });
       if (!r || !r.completedAt) return "skip-belum-selesai";
@@ -233,7 +236,10 @@ async function main() {
       // menurut keadaan SAAT INI; lokasi yang dibagikan belakangan memperbarui selnya
       // lewat job "lokasi" (enqueueSheetLokasi).
       const pakaiLokasi = lokasiDiSheet(r.survey.mintaLokasi, r);
-      const judul = sheetHeader(r.survey.questions, { lokasi: pakaiLokasi });
+      // Kolom konsistensi bergantung pada SURVEI-nya (ada aturan atau tidak), bukan pada responsnya:
+      // judul dan baris harus selalu sama panjang.
+      const nilaiKonsistensi = penilaiKonsistensi(r.survey.aturanKonsistensi, r.survey.questions);
+      const judul = sheetHeader(r.survey.questions, { lokasi: pakaiLokasi, konsistensi: nilaiKonsistensi !== null });
       const judulTab = await ensureTab(sa, cfg.spreadsheetId, tab, judul);
       await appendRow(
         sa,
@@ -254,6 +260,7 @@ async function main() {
             lokasi: pakaiLokasi ? await nilaiLokasiSheet(r) : undefined,
             asal: labelAsal(r, r.survey.mode),
             igUsername: r.contact.igUsername,
+            konsistensi: nilaiKonsistensi?.(r),
           }),
         ),
       );

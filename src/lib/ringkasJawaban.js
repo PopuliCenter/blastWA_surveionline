@@ -6,6 +6,15 @@
 // dibaca sebagai sebaran sama sekali, padahal provinsi justru yang paling sering ditanyakan.
 
 import { bersihkanKodeWilayah } from "./exportSurvey";
+import { LABEL_KONSISTENSI } from "./aturanKonsistensi";
+
+// Sebaran label asesmen konsistensi, urutannya tetap. Yang tanpa label (belum selesai, menolak ikut,
+// tidak ada yang bisa dinilai) tidak masuk pembagi.
+export function ringkasKonsistensi(responses) {
+  const label = [LABEL_KONSISTENSI.baik, LABEL_KONSISTENSI.cek, LABEL_KONSISTENSI.buruk];
+  const data = label.map((l) => [l, responses.filter((r) => r.asesmenKonsistensi === l).length]);
+  return { data, total: data.reduce((n, [, j]) => n + j, 0) };
+}
 
 // [[label, jumlah], …] urut dari yang terbanyak.
 export function tally(values) {
